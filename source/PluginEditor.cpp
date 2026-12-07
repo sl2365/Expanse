@@ -2853,9 +2853,7 @@ void ExpanseAudioProcessorEditor::LookAndFeel::setThemePalette(const expanseThem
 juce::Font ExpanseAudioProcessorEditor::LookAndFeel::getPopupMenuFont()
 {
     auto font = juce::LookAndFeel_V4::getPopupMenuFont();
-    if (useZoomPopup)
-        font.setHeight(12.0f);
-    else if (useCompactPopupFont)
+    if (useCompactPopupFont)
         font.setHeight(juce::jmax(9.0f, font.getHeight() - 1.5f));
     return font;
 }
@@ -3032,6 +3030,8 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("themeGearIcon", false));
     const bool duckIcon = static_cast<bool>(
         button.getProperties().getWithDefault("duckIcon", false));
+    const bool designerIcon = static_cast<bool>(
+        button.getProperties().getWithDefault("designerIcon", false));
     const int presetArrowDirection = static_cast<int>(
         button.getProperties().getWithDefault("presetArrowDirection", 0));
     const bool saveIcon = static_cast<bool>(
@@ -3071,17 +3071,40 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
 
-    if (snowflakeIcon || listIcon || themeGearIcon || duckIcon || presetArrowDirection != 0
+    if (static_cast<bool>(button.getProperties().getWithDefault("freezeModeLed", false)))
+    {
+        // One control owns the caption and LED: one hit area and one help string.
+        const auto led = juce::Rectangle<float>(10.0f, 10.0f)
+            .withCentre({ bounds.getCentreX(), 18.0f });
+        if (active && enabled)
+        {
+            g.setColour(activeColour.withAlpha(0.20f));
+            g.fillEllipse(led.expanded(3.0f));
+        }
+        g.setColour(active && enabled ? activeColour : expanseTheme::ink(*this, juce::Colour(0xff343940)));
+        g.fillEllipse(led);
+        g.setColour(active && enabled ? activeColour.brighter(0.30f) : expanseTheme::ink(*this, juce::Colour(0xff596069)));
+        g.drawEllipse(led, 1.0f);
+        g.setColour(expanseTheme::ink(*this, knobLabelColour));
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.drawText(active ? "T" : "M", 0, 0, button.getWidth(), 12,
+                   juce::Justification::centred, false);
+        return;
+    }
+
+    if (snowflakeIcon || listIcon || themeGearIcon || duckIcon || designerIcon || presetArrowDirection != 0
         || saveIcon || saveAsIcon || folderIcon || rangeLinkIcon
         || randomIcon || mixLockIcon || standardTextButton || midiIcon)
     {
         const auto buttonBounds = bounds.reduced(0.5f);
         if (! mixLockIcon)
         {
-            g.setColour(active && enabled ? (yellowActive ? expanseTheme::ink(*this, juce::Colour(0xff47432c)) : activeColour.darker(0.32f))
+            g.setColour(snowflakeIcon && active && enabled ? juce::Colour(0xff253e52)
+                                         : active && enabled ? (yellowActive ? expanseTheme::ink(*this, juce::Colour(0xff47432c)) : activeColour.darker(0.32f))
                                          : expanseTheme::ink(*this, juce::Colour(0xff242a30)));
             g.fillRoundedRectangle(buttonBounds, 3.0f);
-            g.setColour(active && enabled ? (yellowActive ? expanseTheme::ink(*this, knobIndicatorColour) : activeColour.brighter(0.12f))
+            g.setColour(snowflakeIcon && active && enabled ? juce::Colour(0xff69bfff)
+                                         : active && enabled ? (yellowActive ? expanseTheme::ink(*this, knobIndicatorColour) : activeColour.brighter(0.12f))
                                          : (shouldDrawButtonAsHighlighted
                                                 ? expanseTheme::ink(*this, knobLabelColour)
                                                 : expanseTheme::ink(*this, juce::Colour(0xff59616a))));
@@ -3112,7 +3135,7 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
         }
         else if (midiIcon)
         {
-            expansefx::artwork::drawMidiLearnIcon(g, bounds, expanseTheme::ink(*this, knobLabelColour));
+            expansefx::artwork::drawMidiLearnIcon(g, bounds, iconColour);
         }
         else if (randomIcon)
         {
@@ -3154,21 +3177,30 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
         }
         else if (snowflakeIcon)
         {
+            // Ice-blue active state only; retain the original unlit theme ink.
+            if (active && enabled) g.setColour(juce::Colour(0xffc8ecff));
             const auto centre = bounds.getCentre();
-            const float radius = juce::jmin(bounds.getWidth(), bounds.getHeight())
-                               * 0.275f;
-            for (int axis = 0; axis < 3; ++axis)
+            const float radius = juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.35f;
+            // Six open, branched crystal arms, with no polygon or central web.
+            juce::Path crystal;
+            for (int arm = 0; arm < 6; ++arm)
             {
-                const float angle = static_cast<float>(axis)
-                                  * juce::MathConstants<float>::pi / 3.0f;
-                const juce::Point<float> direction(std::cos(angle),
-                                                    std::sin(angle));
-                g.drawLine(centre.x - direction.x * radius,
-                           centre.y - direction.y * radius,
-                           centre.x + direction.x * radius,
-                           centre.y + direction.y * radius, 1.5f);
+                const float angle = juce::MathConstants<float>::pi * (static_cast<float>(arm) / 3.0f - 0.5f);
+                const juce::Point<float> d(std::cos(angle), std::sin(angle));
+                const juce::Point<float> n(-d.y, d.x);
+                crystal.startNewSubPath(centre);
+                crystal.lineTo(centre + d * radius);
+                for (const float fraction : { 0.43f, 0.73f })
+                {
+                    const auto root = centre + d * (radius * fraction);
+                    for (const float side : { -1.0f, 1.0f })
+                    {
+                        crystal.startNewSubPath(root);
+                        crystal.lineTo(root + d * (radius * 0.20f) + n * (side * radius * 0.22f));
+                    }
+                }
             }
-            g.fillEllipse(centre.x - 1.25f, centre.y - 1.25f, 2.5f, 2.5f);
+            g.strokePath(crystal, juce::PathStrokeType(1.15f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         else if (themeGearIcon)
         {
@@ -3177,6 +3209,20 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
         else if (duckIcon)
         {
             drawDuckIcon(g, bounds);
+        }
+        else if (designerIcon)
+        {
+            // Three staggered adjustment sliders: a text-free Designer glyph.
+            const auto centre = bounds.getCentre();
+            constexpr std::array<float, 3> offsets {{ -3.5f, 3.0f, -1.0f }};
+            for (std::size_t i = 0; i < offsets.size(); ++i)
+            {
+                const float x = centre.x + (static_cast<float>(i) - 1.0f) * 6.0f;
+                const float y = centre.y + offsets[i];
+                g.drawLine(x, centre.y - 8.0f, x, y - 2.0f, 1.4f);
+                g.drawLine(x, y + 2.0f, x, centre.y + 8.0f, 1.4f);
+                g.fillRoundedRectangle(x - 2.6f, y - 1.6f, 5.2f, 3.2f, 0.9f);
+            }
         }
         else if (listIcon)
         {
@@ -3347,6 +3393,25 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
                      juce::Justification::centredLeft, 1);
 }
 
+void ExpanseAudioProcessorEditor::LookAndFeel::getIdealPopupMenuSectionHeaderSizeWithOptions(
+    const juce::String& text, int standardMenuItemHeight,
+    int& idealWidth, int& idealHeight, const juce::PopupMenu::Options& options)
+{
+    if (!useZoomPopup)
+    {
+        juce::LookAndFeel_V4::getIdealPopupMenuSectionHeaderSizeWithOptions(
+            text, standardMenuItemHeight, idealWidth, idealHeight, options);
+        return;
+    }
+    const int rowHeight = options.getStandardItemHeight() > 0
+        ? options.getStandardItemHeight() : standardMenuItemHeight;
+    getIdealPopupMenuItemSizeWithOptions(
+        text, false, rowHeight,
+        idealWidth, idealHeight, options);
+    if (rowHeight > 0)
+        idealHeight = rowHeight;
+}
+
 void ExpanseAudioProcessorEditor::LookAndFeel::drawPopupMenuItem(
     juce::Graphics& g, const juce::Rectangle<int>& area,
     bool isSeparator, bool isActive, bool isHighlighted, bool isTicked,
@@ -3358,6 +3423,25 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawPopupMenuItem(
     juce::LookAndFeel_V4::drawPopupMenuItem(
         g, insetArea, isSeparator, isActive, isHighlighted, isTicked,
         hasSubMenu, text, shortcutKeyText, icon, textColour);
+}
+
+void ExpanseAudioProcessorEditor::LookAndFeel::drawPopupMenuSectionHeader(
+    juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& sectionName)
+{
+    if (!useZoomPopup)
+    {
+        juce::LookAndFeel_V4::drawPopupMenuSectionHeader(g, area, sectionName);
+        return;
+    }
+    auto font = getPopupMenuFont();
+    const auto itemTextBounds = area.reduced(1);
+    font.setHeight(juce::jmin(
+        font.getHeight(),
+        static_cast<float>(itemTextBounds.getHeight()) / 1.3f));
+    g.setFont(font.boldened());
+    g.setColour(findColour(juce::PopupMenu::headerTextColourId));
+    g.drawFittedText(sectionName, area.reduced(12, 0),
+                     juce::Justification::centredLeft, 1, 1.0f);
 }
 
 void ExpanseAudioProcessorEditor::LookAndFeel::drawPopupMenuBackground(
@@ -3598,7 +3682,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
                                                      juce::Font::bold)));
     content.addAndMakeVisible(versionLabel);
 
-    static_assert(expansefx::reverb::parameters.size() == 16);
+    static_assert(expansefx::reverb::parameters.size() == 26);
     for (std::size_t i = 0; i < expansefx::reverb::parameters.size(); ++i)
     {
         const auto& spec = expansefx::reverb::parameters[i];
@@ -3762,7 +3846,11 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     componentThemeButton.getProperties().set("yellowActive", true);
     componentThemeButton.getProperties().set("activeColour", presetAccentColour.toString());
     componentThemeButton.setClickingTogglesState(false);
-    componentThemeButton.onClick = [this] { componentThemeEditor->show(!componentThemeEditor->isVisible()); };
+    componentThemeButton.onClick = [this] {
+        componentThemeEditor->setZoomScale(juce::jmin(static_cast<float>(getWidth()) / designWidth,
+            static_cast<float>(getHeight()) / activeDesignHeight()));
+        componentThemeEditor->show(!componentThemeEditor->isVisible());
+    };
     content.addAndMakeVisible(componentThemeButton);
 
     browserMixDial = addDial(
@@ -3880,6 +3968,39 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         };
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
     }
+    freezeButton.setName("Freeze");
+    setStripHelp(freezeButton, "Hold the current stereo reverb tail. Momentary: hold and release. Toggle: click to hold or release.");
+    freezeButton.getProperties().set("snowflakeIcon", true);
+    freezeButton.getProperties().set("yellowActive", true);
+    freezeButton.getProperties().set("midiLearnId", expansefx::reverb::freezeId);
+    freezeButton.setClickingTogglesState(false);
+    freezeButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    content.addAndMakeVisible(freezeButton);
+    freezeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.parameters, expansefx::reverb::freezeId, freezeButton);
+    freezeModeButton.setName("Freeze Mode");
+    setStripHelp(freezeModeButton, "M (unlit): Momentary, hold to freeze and release to resume. T (lit): Toggle, click to freeze or resume.");
+    freezeModeButton.getProperties().set("freezeModeLed", true);
+    freezeModeButton.getProperties().set("activeColour", juce::Colour(0xff55c96b).toString());
+    freezeModeButton.getProperties().set("midiLearnId", expansefx::reverb::freezeModeId);
+    freezeModeButton.setClickingTogglesState(true);
+    freezeModeButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    content.addAndMakeVisible(freezeModeButton);
+    freezeModeAttachment = std::make_unique<juce::ParameterAttachment>(
+        *processor.parameters.getParameter(expansefx::reverb::freezeModeId),
+        [this](float value)
+        {
+            const bool toggle = value >= 0.5f;
+            freezeModeButton.setToggleState(toggle, juce::dontSendNotification);
+            freezeButton.setToggleMode(toggle);
+        }, nullptr);
+    freezeModeButton.onClick = [this]
+    {
+        const bool toggle = freezeModeButton.getToggleState();
+        if (!toggle) freezeButton.setToggleState(false, juce::sendNotificationSync);
+        freezeModeAttachment->setValueAsCompleteGesture(toggle ? 1.0f : 0.0f);
+    };
+    freezeModeAttachment->sendInitialUpdate();
     duckViewButton.setName("Ducking Controls");
     setStripHelp(duckViewButton, "Show or hide the shared ducking controls and live gain reduction; this does not switch ducking on or off.");
     duckViewButton.getProperties().set("duckIcon", true);
@@ -3889,17 +4010,37 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     duckViewButton.onClick = [this]
     {
         duckView = duckViewButton.getToggleState();
+        if (duckView) designerView = false;
         updatePresetBrowserVisibility();
     };
     content.addAndMakeVisible(duckViewButton);
-    duckMeterLabel.setName("Ducking Gain Reduction");
-    setStripHelp(duckMeterLabel, "Current linked stereo wet gain reduction, before MIX and OUT.");
-    duckMeterLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
-    duckMeterLabel.setMinimumHorizontalScale(1.0f);
-    duckMeterLabel.setColour(juce::Label::textColourId, knobLabelColour);
-    duckMeterLabel.setJustificationType(juce::Justification::centred);
-    duckMeterLabel.setText("GAIN REDUCTION   0.0 dB", juce::dontSendNotification);
-    content.addChildComponent(duckMeterLabel);
+    designerViewButton.setName("Reverb Designer");
+    setStripHelp(designerViewButton, "Edit feedback geometry and coupling, early reflection shape and width, feedback colour and dispersion.");
+    designerViewButton.getProperties().set("designerIcon", true);
+    designerViewButton.getProperties().set("yellowActive", true);
+    designerViewButton.setClickingTogglesState(true);
+    designerViewButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    designerViewButton.onClick = [this]
+    {
+        designerView = designerViewButton.getToggleState();
+        if (designerView) duckView = false;
+        updatePresetBrowserVisibility();
+    };
+    content.addChildComponent(designerViewButton);
+    for (auto* label : { &duckMeterLabel, &duckMeterValue })
+    {
+        label->setName("Ducking Gain Reduction");
+        setStripHelp(*label, "Current linked stereo wet gain reduction, before MIX and OUT.");
+        label->setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        label->setMinimumHorizontalScale(1.0f);
+        label->setColour(juce::Label::textColourId, knobLabelColour);
+        label->setBorderSize(juce::BorderSize<int>(0));
+        content.addChildComponent(*label);
+    }
+    duckMeterLabel.setJustificationType(juce::Justification::centredLeft);
+    duckMeterValue.setJustificationType(juce::Justification::centredRight);
+    duckMeterLabel.setText("GAIN REDUCTION", juce::dontSendNotification);
+    duckMeterValue.setText("0.0 dB", juce::dontSendNotification);
     wetShapeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(processor.parameters, expansefx::reverb::shapeModeId, wetShapeBox);
 
     for (int i = 0; i < expansefx::reverb::typeCount; ++i)
@@ -3968,6 +4109,10 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         granularSpaceBox.addItem(expansefx::reverb::granularSpaceNames[static_cast<std::size_t>(i)], i + 1);
     configureCombo(granularSpaceBox, granularSpaceLabel, "Space", "Select the Granular grain and reflection character without changing the knobs.");
     granularSpaceBox.getProperties().set("midiLearnId", expansefx::reverb::granularSpaceParameterId);
+    for (int i = 0; i < expansefx::reverb::resonatorSpaceCount; ++i)
+        resonatorSpaceBox.addItem(expansefx::reverb::resonatorSpaceNames[static_cast<std::size_t>(i)], i + 1);
+    configureCombo(resonatorSpaceBox, resonatorSpaceLabel, "Space", "Select the Resonator tuning and reflection character without changing the knobs.");
+    resonatorSpaceBox.getProperties().set("midiLearnId", expansefx::reverb::resonatorSpaceParameterId);
     if (auto* parameter = processor.parameters.getParameter(expansefx::reverb::engineParameterId))
     {
         engineAttachment = std::make_unique<juce::ParameterAttachment>(*parameter, [this](float value)
@@ -4028,6 +4173,8 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         processor.parameters, expansefx::reverb::cloudSpaceParameterId, cloudSpaceBox);
     granularSpaceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         processor.parameters, expansefx::reverb::granularSpaceParameterId, granularSpaceBox);
+    resonatorSpaceAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        processor.parameters, expansefx::reverb::resonatorSpaceParameterId, resonatorSpaceBox);
     loadIrButton.setName("Load WAV A");
     setStripHelp(loadIrButton, "Select a measured impulse response or ordinary WAV audio.");
     loadIrButton.getProperties().set("standardTextButton", true);
@@ -4359,6 +4506,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
 ExpanseAudioProcessorEditor::~ExpanseAudioProcessorEditor()
 {
     closingEditor = true;
+    freezeButton.releaseMomentary();
     stopTimer();
     componentThemeEditor.reset();
     juce::PopupMenu::dismissAllActiveMenus();
@@ -4432,7 +4580,7 @@ void ExpanseAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& event,
 {
     // The blank graph is painted by the editor; child controls retain their own wheel handling.
     if ((event.eventComponent != this && event.eventComponent != &content)
-        || presetBrowserOpen || duckView)
+        || presetBrowserOpen || duckView || designerView)
         return;
     const bool hybrid = processor.getEngineSelection() == 2;
     const bool convolutionPage = processor.isConvolutionSelected() && !(hybrid && hybridAlgorithmicPage);
@@ -4706,6 +4854,13 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     const bool convolutionSelected = engine != 0;
     const bool algorithmicPage = engine == 0 || (engine == 2 && hybridAlgorithmicPage);
     const bool irPage = convolutionSelected && !algorithmicPage;
+    const auto type = processor.getReverbType();
+    const bool designerAvailable = algorithmicPage && type == expansefx::reverb::Type::designer;
+    // The graph, ducking controls and Designer controls share the left panel.
+    // Leave Designer view when its algorithmic branch is no longer selected.
+    if (!designerAvailable) designerView = false;
+    duckViewButton.setToggleState(duckView, juce::dontSendNotification);
+    designerViewButton.setToggleState(designerView, juce::dontSendNotification);
     algorithmicEngineButton.setToggleState(algorithmicPage, juce::dontSendNotification);
     convolutionEngineButton.setToggleState(irPage, juce::dontSendNotification);
     hybridEngineButton.setToggleState(engine == 2, juce::dontSendNotification);
@@ -4717,18 +4872,27 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     }
     for (const auto& dial : dials)
     {
-        const bool visible = dial.get() == themeDial
-            ? ! presetBrowserOpen
-            : (dial.get() == browserMixDial
-                ? presetBrowserOpen : ! presetBrowserOpen);
+        // The browser replaces the main panel, never the header. BLEND is
+        // a header control even though it belongs to the IR dial collection.
+        const bool headerDial = dial.get() == themeDial || dial.get() == irDials[20];
+        const bool visible = headerDial || (dial.get() == browserMixDial
+            ? presetBrowserOpen : !presetBrowserOpen);
         const auto algorithmicPosition = std::find(reverbDials.begin(), reverbDials.end(), dial.get());
         const bool algorithmicDial = algorithmicPosition != reverbDials.end();
-        const bool shimmerDial = algorithmicDial && algorithmicPosition >= reverbDials.begin() + 14;
+        const auto dialIndex = static_cast<std::size_t>(algorithmicPosition - reverbDials.begin());
+        const bool shimmerDial = algorithmicDial && dialIndex >= 14 && dialIndex < 16;
+        const bool granularDial = algorithmicDial && dialIndex >= 16 && dialIndex < 18;
+        const bool springDial = algorithmicDial && dialIndex >= 18 && dialIndex < 20;
+        const bool designerDial = algorithmicDial && dialIndex >= 20 && dialIndex < 26;
+        const bool contextualVisible = (!shimmerDial || (type != expansefx::reverb::Type::granular && type != expansefx::reverb::Type::spring))
+            && (!granularDial || type == expansefx::reverb::Type::granular)
+            && (!springDial || type == expansefx::reverb::Type::spring)
+            && (!designerDial || (designerAvailable && designerView));
         const auto irPosition = std::find(irDials.begin(), irDials.end(), dial.get());
         const bool irDial = irPosition != irDials.end();
         const bool duckDial = std::find(duckDials.begin(), duckDials.end(), dial.get()) != duckDials.end();
         const bool show = visible && (!duckDial || duckView) && (!algorithmicDial || algorithmicPage)
-            && (!irDial || irPage);
+            && (!irDial || irPage) && contextualVisible;
         dial->slider.setVisible(show);
         dial->label.setVisible(show);
         if (dial.get() == hybridDial)
@@ -4754,63 +4918,74 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     wetShapeReleaseDial->slider.setEnabled(releaseUsed);
     wetShapeReleaseDial->label.setEnabled(releaseUsed);
     wetShapeReleaseValue.setEnabled(releaseUsed);
-    algorithmicEngineButton.setVisible(!presetBrowserOpen);
-    convolutionEngineButton.setVisible(!presetBrowserOpen);
-    hybridEngineButton.setVisible(!presetBrowserOpen);
-    reverbTypeBox.setVisible(!presetBrowserOpen && algorithmicPage);
-    reverbTypeLabel.setVisible(!presetBrowserOpen && algorithmicPage);
+    wetShapeReleaseDial->slider.setAlpha(releaseUsed ? 1.0f : 0.48f);
+    wetShapeReleaseDial->label.setAlpha(releaseUsed ? 1.0f : 0.48f);
+    wetShapeReleaseValue.setAlpha(releaseUsed ? 1.0f : 0.48f);
+    algorithmicEngineButton.setVisible(true);
+    convolutionEngineButton.setVisible(true);
+    hybridEngineButton.setVisible(true);
+    reverbTypeBox.setVisible(algorithmicPage);
+    reverbTypeLabel.setVisible(algorithmicPage);
     lastRoomType = processor.getReverbType() == expansefx::reverb::Type::room;
-    roomSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastRoomType);
-    roomSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastRoomType);
+    roomSpaceBox.setVisible(algorithmicPage && lastRoomType);
+    roomSpaceLabel.setVisible(algorithmicPage && lastRoomType);
     lastHallType = processor.getReverbType() == expansefx::reverb::Type::hall;
-    hallSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastHallType);
-    hallSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastHallType);
+    hallSpaceBox.setVisible(algorithmicPage && lastHallType);
+    hallSpaceLabel.setVisible(algorithmicPage && lastHallType);
     lastChamberType = processor.getReverbType() == expansefx::reverb::Type::chamber;
-    chamberSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastChamberType);
-    chamberSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastChamberType);
+    chamberSpaceBox.setVisible(algorithmicPage && lastChamberType);
+    chamberSpaceLabel.setVisible(algorithmicPage && lastChamberType);
     lastPlateType = processor.getReverbType() == expansefx::reverb::Type::plate;
-    plateSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastPlateType);
-    plateSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastPlateType);
+    plateSpaceBox.setVisible(algorithmicPage && lastPlateType);
+    plateSpaceLabel.setVisible(algorithmicPage && lastPlateType);
     lastAmbienceType = processor.getReverbType() == expansefx::reverb::Type::ambience;
     lastVintageType = processor.getReverbType() == expansefx::reverb::Type::vintage;
     lastSpringType = processor.getReverbType() == expansefx::reverb::Type::spring;
     lastShimmerType = processor.getReverbType() == expansefx::reverb::Type::shimmer;
     lastCloudType = processor.getReverbType() == expansefx::reverb::Type::cloud;
     lastGranularType = processor.getReverbType() == expansefx::reverb::Type::granular;
-    ambienceSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastAmbienceType);
-    vintageSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastVintageType);
-    springSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastSpringType);
-    shimmerSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastShimmerType);
-    cloudSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastCloudType);
-    granularSpaceBox.setVisible(!presetBrowserOpen && algorithmicPage && lastGranularType);
-    ambienceSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastAmbienceType);
-    vintageSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastVintageType);
-    springSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastSpringType);
-    shimmerSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastShimmerType);
-    cloudSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastCloudType);
-    granularSpaceLabel.setVisible(!presetBrowserOpen && algorithmicPage && lastGranularType);
-    loadIrButton.setVisible(!presetBrowserOpen && irPage);
-    loadIrBButton.setVisible(!presetBrowserOpen && irPage);
-    clearIrButton.setVisible(!presetBrowserOpen && irPage);
-    clearIrBButton.setVisible(!presetBrowserOpen && irPage);
-    exportIrButton.setVisible(!presetBrowserOpen && irPage);
+    lastResonatorType = processor.getReverbType() == expansefx::reverb::Type::resonator;
+    lastDesignerType = processor.getReverbType() == expansefx::reverb::Type::designer;
+    ambienceSpaceBox.setVisible(algorithmicPage && lastAmbienceType);
+    vintageSpaceBox.setVisible(algorithmicPage && lastVintageType);
+    springSpaceBox.setVisible(algorithmicPage && lastSpringType);
+    shimmerSpaceBox.setVisible(algorithmicPage && lastShimmerType);
+    cloudSpaceBox.setVisible(algorithmicPage && lastCloudType);
+    granularSpaceBox.setVisible(algorithmicPage && lastGranularType);
+    resonatorSpaceBox.setVisible(algorithmicPage && lastResonatorType);
+    ambienceSpaceLabel.setVisible(algorithmicPage && lastAmbienceType);
+    vintageSpaceLabel.setVisible(algorithmicPage && lastVintageType);
+    springSpaceLabel.setVisible(algorithmicPage && lastSpringType);
+    shimmerSpaceLabel.setVisible(algorithmicPage && lastShimmerType);
+    cloudSpaceLabel.setVisible(algorithmicPage && lastCloudType);
+    granularSpaceLabel.setVisible(algorithmicPage && lastGranularType);
+    resonatorSpaceLabel.setVisible(algorithmicPage && lastResonatorType);
+    loadIrButton.setVisible(irPage);
+    loadIrBButton.setVisible(irPage);
+    clearIrButton.setVisible(irPage);
+    clearIrBButton.setVisible(irPage);
+    exportIrButton.setVisible(irPage);
     irDecayButton.setVisible(!presetBrowserOpen && irPage && !duckView);
     irWaveformsButton.setVisible(!presetBrowserOpen && irPage && !duckView);
+    freezeButton.setVisible(true);
+    freezeModeButton.setVisible(true);
     duckViewButton.setVisible(!presetBrowserOpen);
+    designerViewButton.setVisible(!presetBrowserOpen && designerAvailable);
     duckMeterLabel.setVisible(!presetBrowserOpen && duckView);
+    duckMeterValue.setVisible(!presetBrowserOpen && duckView);
     for (auto* component : std::array<juce::Component*, 4>{ &wetShapeBox, &wetShapeLabel, &wetShapeTimeValue, &wetShapeReleaseValue })
         component->setVisible(!presetBrowserOpen);
     irReverseButton.setVisible(!presetBrowserOpen && irPage);
     for (auto* component : std::array<juce::Component*, 3>{ &chorusModeLabel, &chorusIrButton, &chorusLiveButton })
         component->setVisible(!presetBrowserOpen && irPage);
-    irFileLabelA.setVisible(!presetBrowserOpen && irPage);
-    irFileLabelB.setVisible(!presetBrowserOpen && irPage);
+    irFileLabelA.setVisible(irPage);
+    irFileLabelB.setVisible(irPage);
     irStatusLabel.setVisible(!presetBrowserOpen && convolutionSelected && !algorithmicPage);
     information.setVisible(! presetBrowserOpen);
     if (presetBrowserOpen) setMidiLearnOpen(false);
     midiLearnButton.setVisible(!presetBrowserOpen);
     randomButton.setVisible(!presetBrowserOpen);
-    mixLockButton.setVisible(! presetBrowserOpen);
+    mixLockButton.setVisible(true);
     presetFolderLabel.setVisible(presetBrowserOpen);
     presetListLabel.setVisible(presetBrowserOpen);
     presetFolderTree.setVisible(presetBrowserOpen);
@@ -4848,8 +5023,12 @@ void ExpanseAudioProcessorEditor::showZoomMenu()
     zoomMenuOpen = true;
     juce::PopupMenu menu;
     menu.setLookAndFeel(&zoomLookAndFeel);
-    const int current = juce::roundToInt(100.0f * getWidth() / designWidth);
-    menu.addSectionHeader("GUI Zoom");
+    const int current = juce::jlimit(
+        75, 300, juce::roundToInt(
+            100.0f * static_cast<float>(getWidth())
+                / static_cast<float>(designWidth)));
+    const auto zoomHeading = "GUI Zoom: " + juce::String(current) + "%";
+    menu.addSectionHeader(zoomHeading);
     for (int percent = 75; percent <= 300; percent += 25)
         menu.addItem(percent, juce::String(percent) + "%", true,
                      percent == current);
@@ -4860,7 +5039,7 @@ void ExpanseAudioProcessorEditor::showZoomMenu()
     menu.showMenuAsync(
         juce::PopupMenu::Options()
             .withTargetComponent(&logoHitArea)
-            .withTargetScreenArea(logoHitArea.getScreenBounds().withWidth(1))
+            .withTargetScreenArea(logoHitArea.getScreenBounds())
             .withPreferredPopupDirection(
                 juce::PopupMenu::Options::PopupDirection::downwards)
             .withMinimumWidth(75)
@@ -5978,6 +6157,15 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
             g.setColour(expanseTheme::ink(*this, knobTrackColour));
             g.drawRoundedRectangle(meter, 2.0f, 1.0f);
         }
+        else if (designerView)
+        {
+            g.setColour(expanseTheme::colour(processor.componentPalette(), expanseTheme::text));
+            g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+            constexpr std::array<const char*, 3> headings {{ "GEOMETRY", "REFLECTIONS", "FEEDBACK" }};
+            for (std::size_t i = 0; i < headings.size(); ++i)
+                g.drawText(headings[i], 21 + 82 * static_cast<int>(i), 68, 80, 13,
+                           juce::Justification::centred, false);
+        }
         else
         {
         // Measured response of an independent selected reverb engine at the base settings.
@@ -6098,7 +6286,7 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
                            19, y - 6, 27, 12, juce::Justification::centredRight);
             }
             g.drawText("dB", 22, 77, 23, 10, juce::Justification::centredRight);
-            if (displayedResponse.seconds > 0.0f && (convolutionSelected || (roomResponse.type == processor.getReverbType() && (roomResponse.type != expansefx::reverb::Type::room || roomResponse.space == processor.getRoomSpace()) && (roomResponse.type != expansefx::reverb::Type::hall || roomResponse.hallSpace == processor.getHallSpace()) && (roomResponse.type != expansefx::reverb::Type::chamber || roomResponse.chamberSpace == processor.getChamberSpace()) && (roomResponse.type != expansefx::reverb::Type::plate || roomResponse.plateSpace == processor.getPlateSpace()) && (roomResponse.type != expansefx::reverb::Type::ambience || roomResponse.ambienceSpace == processor.getAmbienceSpace()) && (roomResponse.type != expansefx::reverb::Type::vintage || roomResponse.vintageSpace == processor.getVintageSpace()) && (roomResponse.type != expansefx::reverb::Type::spring || roomResponse.springSpace == processor.getSpringSpace()) && (roomResponse.type != expansefx::reverb::Type::shimmer || roomResponse.shimmerSpace == processor.getShimmerSpace()) && (roomResponse.type != expansefx::reverb::Type::cloud || roomResponse.cloudSpace == processor.getCloudSpace()) && (roomResponse.type != expansefx::reverb::Type::granular || roomResponse.granularSpace == processor.getGranularSpace()))))
+            if (displayedResponse.seconds > 0.0f && (convolutionSelected || (roomResponse.type == processor.getReverbType() && (roomResponse.type != expansefx::reverb::Type::room || roomResponse.space == processor.getRoomSpace()) && (roomResponse.type != expansefx::reverb::Type::hall || roomResponse.hallSpace == processor.getHallSpace()) && (roomResponse.type != expansefx::reverb::Type::chamber || roomResponse.chamberSpace == processor.getChamberSpace()) && (roomResponse.type != expansefx::reverb::Type::plate || roomResponse.plateSpace == processor.getPlateSpace()) && (roomResponse.type != expansefx::reverb::Type::ambience || roomResponse.ambienceSpace == processor.getAmbienceSpace()) && (roomResponse.type != expansefx::reverb::Type::vintage || roomResponse.vintageSpace == processor.getVintageSpace()) && (roomResponse.type != expansefx::reverb::Type::spring || roomResponse.springSpace == processor.getSpringSpace()) && (roomResponse.type != expansefx::reverb::Type::shimmer || roomResponse.shimmerSpace == processor.getShimmerSpace()) && (roomResponse.type != expansefx::reverb::Type::cloud || roomResponse.cloudSpace == processor.getCloudSpace()) && (roomResponse.type != expansefx::reverb::Type::granular || roomResponse.granularSpace == processor.getGranularSpace()) && (roomResponse.type != expansefx::reverb::Type::resonator || roomResponse.resonatorSpace == processor.getResonatorSpace()))))
             {
                 juce::Path curve;
                 for (std::size_t i = 0; i < displayedResponse.db.size(); ++i)
@@ -6161,7 +6349,7 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
     }
     // A short link behind the two radio rings makes the parallel mode visible.
     // The radio dots still identify the branch being edited, not both engines.
-    if (!presetBrowserOpen && processor.getEngineSelection() == 2)
+    if (processor.getEngineSelection() == 2)
     {
         const auto upper = algorithmicEngineButton.getBounds().toFloat();
         const auto lower = convolutionEngineButton.getBounds().toFloat();
@@ -6214,6 +6402,7 @@ void ExpanseAudioProcessorEditor::resized()
         - static_cast<float>(designHeight) * scale);
     content.setTransform(
         juce::AffineTransform::scale(scale).translated(offsetX, offsetY));
+    if (componentThemeEditor != nullptr) componentThemeEditor->setZoomScale(scale);
 
     constexpr int knobWidth = 60;
     const auto placeDial = [knobWidth](
@@ -6232,14 +6421,14 @@ void ExpanseAudioProcessorEditor::resized()
     // Reserve the same first slot as Convolution for the shared Hybrid balance.
     constexpr std::array<std::size_t, 16> algorithmicOrder {{ 0, 6, 2, 4, 8, 10, 12, 14,
                                                             1, 5, 7, 3, 9, 11, 13, 15 }};
-    static_assert(algorithmicOrder.size() == expansefx::reverb::parameters.size());
+    static_assert(algorithmicOrder.size() + 10 == expansefx::reverb::parameters.size());
     constexpr int irPitch = 55;
     constexpr int irColumns = 10;
     constexpr int irPanelCentre = 555;
     constexpr int irLeft = irPanelCentre - irColumns * irPitch / 2;
-    const auto placeCompactDial = [](Dial* dial, int cx, int row, int cellWidth)
+    const auto placeCompactDial = [](Dial* dial, int cx, int row, int cellWidth, int yOffset = 0)
     {
-        const int y = row == 0 ? 67 : 138;
+        const int y = (row == 0 ? 67 : 138) + yOffset;
         // Identical typography for every compact heading. No per-label scaling.
         dial->label.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
         dial->label.setBorderSize(juce::BorderSize<int>(0));
@@ -6255,6 +6444,15 @@ void ExpanseAudioProcessorEditor::resized()
         placeCompactDial(reverbDials[algorithmicOrder[i]],
             irLeft + (static_cast<int>(i % 8) + 1) * irPitch + irPitch / 2,
             static_cast<int>(i / 8), irPitch);
+    // Granular and Spring retain the contextual Shimmer column.
+    for (std::size_t i = 16; i < 20; ++i)
+        placeCompactDial(reverbDials[i], irLeft + 8 * irPitch + irPitch / 2,
+                         static_cast<int>((i - 16) % 2), irPitch);
+    // Designer uses the full response panel, with three independently
+    // labelled columns and all six existing controls simultaneously visible.
+    for (std::size_t i = 20; i < reverbDials.size(); ++i)
+        placeCompactDial(reverbDials[i], 61 + 82 * static_cast<int>((i - 20) / 2),
+                         static_cast<int>((i - 20) % 2), 80, 16);
     const auto placeCompactIrDial = [&](Dial* dial, int col, int row)
     {
         placeCompactDial(dial, irLeft + col * irPitch + irPitch / 2, row, irPitch);
@@ -6320,12 +6518,16 @@ void ExpanseAudioProcessorEditor::resized()
     placeShapeDial(wetShapeReleaseDial, wetShapeReleaseValue, shapeReleaseX, 1);
     // Main right inset panel: x=274, bottom=232. Equal 6 px margins.
     duckViewButton.setBounds(280, 200, 36, 26);
+    designerViewButton.setBounds(duckViewButton.getRight() + 4, 200, 36, 26);
     irReverseButton.setBounds(duckViewButton.getRight() + 4, footerY, 72, 24);
     const int statusX = irReverseButton.getRight() + 2;
     irStatusLabel.setBounds(statusX, footerY + 5, shapeTimeX - 4 - statusX, 14);
+    // Centre the two ducking columns with a tighter 82 px pitch.
     for (std::size_t i = 0; i < duckDials.size(); ++i)
-        placeCompactDial(duckDials[i], 82 + 122 * static_cast<int>(i % 2), static_cast<int>(i / 2), 108);
-    duckMeterLabel.setBounds(28, 199, 230, 16);
+        placeCompactDial(duckDials[i], 102 + 82 * static_cast<int>(i / 2), static_cast<int>(i % 2), 82);
+    // Align the text with the existing meter edges (x=30 to x=256).
+    duckMeterLabel.setBounds(30, 199, 150, 16);
+    duckMeterValue.setBounds(180, 199, 76, 16);
     placeDial(mixDial, 845, 67, 66);
     placeDial(outputDial, 845, 154, 66);
 
@@ -6370,12 +6572,14 @@ void ExpanseAudioProcessorEditor::resized()
     shimmerSpaceLabel.setBounds(roomSpaceLabel.getBounds());
     cloudSpaceLabel.setBounds(roomSpaceLabel.getBounds());
     granularSpaceLabel.setBounds(roomSpaceLabel.getBounds());
+    resonatorSpaceLabel.setBounds(roomSpaceLabel.getBounds());
     ambienceSpaceBox.setBounds(roomSpaceBox.getBounds());
     vintageSpaceBox.setBounds(roomSpaceBox.getBounds());
     springSpaceBox.setBounds(roomSpaceBox.getBounds());
     shimmerSpaceBox.setBounds(roomSpaceBox.getBounds());
     cloudSpaceBox.setBounds(roomSpaceBox.getBounds());
     granularSpaceBox.setBounds(roomSpaceBox.getBounds());
+    resonatorSpaceBox.setBounds(roomSpaceBox.getBounds());
     // Separate the IR export from the preset controls with a deliberate gap.
     irDials[20]->label.setBounds(322, 2, 44, 12);
     irDials[20]->slider.setBounds(329, 16, 30, 30);
@@ -6386,6 +6590,8 @@ void ExpanseAudioProcessorEditor::resized()
     irFileLabelB.setBounds(391, 28, 127, 17);
     clearIrBButton.setBounds(522, 28, 17, 17);
     exportIrButton.setBounds(545, 13, 26, 26);
+    freezeButton.setBounds(579, 13, 26, 26);
+    freezeModeButton.setBounds(608, 13, 16, 26);
     const juce::Font viewFont(juce::FontOptions(dca::compactRadio::optionFontSize, juce::Font::bold));
     const int decayWidth = 21 + static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(viewFont, "DECAY")));
     const int waveWidth = 21 + static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(viewFont, "WAVEFORMS")));
@@ -6393,7 +6599,7 @@ void ExpanseAudioProcessorEditor::resized()
     const int viewLeft = 143 - (decayWidth + viewGap + waveWidth) / 2;
     irDecayButton.setBounds(viewLeft, 66, decayWidth, 19);
     irWaveformsButton.setBounds(viewLeft + decayWidth + viewGap, 66, waveWidth, 19);
-    currentPresetLabel.setBounds(614, 13, 94, 26);
+    currentPresetLabel.setBounds(628, 13, 80, 26);
     previousPresetButton.setBounds(708, 13, 21, 26);
     nextPresetButton.setBounds(729, 13, 21, 26);
     presetBrowserButton.setBounds(756, 13, 26, 26);
@@ -6408,19 +6614,22 @@ void ExpanseAudioProcessorEditor::resized()
     }
     if (browserMixDial != nullptr)
     {
-        browserMixDial->label.setBounds(designWidth - 118, 2, 58, 12);
-        browserMixDial->slider.setBounds(designWidth - 104, 16, 30, 30);
+        // Keep THEME in its usual header position. Use the browser's
+        // action column for the temporary MIX and its existing lock.
+        browserMixDial->label.setBounds(861, 172, 30, 12);
+        browserMixDial->slider.setBounds(861, 186, 30, 30);
     }
-    mixLockButton.setBounds(891, 66, 14, 14);
+    mixLockButton.setBounds(presetBrowserOpen ? 893 : 891,
+                            presetBrowserOpen ? 193 : 66, 14, 14);
     bypassButton.setBounds(designWidth - 47, 16, 30, 30);
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
     presetListLabel.setBounds(298, 66, 560, 14);
     presetFolderTree.setBounds(26, 82, 256, 168);
     presetList.setBounds(296, 82, 564, 168);
-    presetSaveButton.setBounds(870, 85, 26, 26);
-    presetSaveAsButton.setBounds(870, 130, 26, 26);
-    presetOpenFolderButton.setBounds(870, 175, 26, 26);
+    presetSaveButton.setBounds(870, 82, 26, 26);
+    presetSaveAsButton.setBounds(870, 112, 26, 26);
+    presetOpenFolderButton.setBounds(870, 142, 26, 26);
 
     information.setBounds(25, 236, 765, 28);
     midiLearnButton.setBounds(800, 236, 26, 26);
@@ -6454,6 +6663,7 @@ void ExpanseAudioProcessorEditor::resized()
 
 void ExpanseAudioProcessorEditor::timerCallback()
 {
+    freezeButton.checkMomentaryRelease();
     if (componentThemeEditor != nullptr)
         componentThemeEditor->setExternalDialogActive(irChooser != nullptr || presetChooserActive || presetOverwriteWindow != nullptr
             || presetDeleteWindow != nullptr || presetFolderNameWindow != nullptr
@@ -6482,6 +6692,9 @@ void ExpanseAudioProcessorEditor::timerCallback()
         wetShapeReleaseDial->slider.setEnabled(releaseUsed);
         wetShapeReleaseDial->label.setEnabled(releaseUsed);
         wetShapeReleaseValue.setEnabled(releaseUsed);
+        wetShapeReleaseDial->slider.setAlpha(releaseUsed ? 1.0f : 0.48f);
+        wetShapeReleaseDial->label.setAlpha(releaseUsed ? 1.0f : 0.48f);
+        wetShapeReleaseValue.setAlpha(releaseUsed ? 1.0f : 0.48f);
     }
 
     if (duckView && !presetBrowserOpen && isShowing())
@@ -6490,7 +6703,7 @@ void ExpanseAudioProcessorEditor::timerCallback()
         if (std::abs(reduction - displayedDuckReduction) >= 0.05f || (reduction == 0.0f && displayedDuckReduction != 0.0f))
         {
             displayedDuckReduction = reduction;
-            duckMeterLabel.setText("GAIN REDUCTION   " + juce::String(reduction, 1) + " dB", juce::dontSendNotification);
+            duckMeterValue.setText(juce::String(reduction, 1) + " dB", juce::dontSendNotification);
             const float scale = juce::jmin(static_cast<float>(getWidth()) / designWidth,
                                             static_cast<float>(getHeight()) / activeDesignHeight());
             const float x = 0.5f * (getWidth() - designWidth * scale);
@@ -6504,12 +6717,12 @@ void ExpanseAudioProcessorEditor::timerCallback()
     // Coalesce pending work; do not restart every time a knob changes.
     const int selectedEngine = processor.getEngineSelection();
     const bool convolutionSelected = selectedEngine != 0;
-    if (selectedEngine != lastEngineSelection || lastRoomType != (processor.getReverbType() == expansefx::reverb::Type::room) || lastHallType != (processor.getReverbType() == expansefx::reverb::Type::hall) || lastChamberType != (processor.getReverbType() == expansefx::reverb::Type::chamber) || lastPlateType != (processor.getReverbType() == expansefx::reverb::Type::plate) || lastAmbienceType != (processor.getReverbType() == expansefx::reverb::Type::ambience) || lastVintageType != (processor.getReverbType() == expansefx::reverb::Type::vintage) || lastSpringType != (processor.getReverbType() == expansefx::reverb::Type::spring) || lastShimmerType != (processor.getReverbType() == expansefx::reverb::Type::shimmer) || lastCloudType != (processor.getReverbType() == expansefx::reverb::Type::cloud) || lastGranularType != (processor.getReverbType() == expansefx::reverb::Type::granular))
+    if (selectedEngine != lastEngineSelection || lastRoomType != (processor.getReverbType() == expansefx::reverb::Type::room) || lastHallType != (processor.getReverbType() == expansefx::reverb::Type::hall) || lastChamberType != (processor.getReverbType() == expansefx::reverb::Type::chamber) || lastPlateType != (processor.getReverbType() == expansefx::reverb::Type::plate) || lastAmbienceType != (processor.getReverbType() == expansefx::reverb::Type::ambience) || lastVintageType != (processor.getReverbType() == expansefx::reverb::Type::vintage) || lastSpringType != (processor.getReverbType() == expansefx::reverb::Type::spring) || lastShimmerType != (processor.getReverbType() == expansefx::reverb::Type::shimmer) || lastCloudType != (processor.getReverbType() == expansefx::reverb::Type::cloud) || lastGranularType != (processor.getReverbType() == expansefx::reverb::Type::granular) || lastResonatorType != (processor.getReverbType() == expansefx::reverb::Type::resonator) || lastDesignerType != (processor.getReverbType() == expansefx::reverb::Type::designer))
     {
         lastResponseRate = 0;
         updatePresetBrowserVisibility();
     }
-    if (!presetBrowserOpen && isShowing() && convolutionSelected)
+    if (isShowing() && convolutionSelected)
     {
         const auto next = processor.getImpulseStatus();
         exportIrButton.setEnabled(next.canExport && irChooser == nullptr);
@@ -6558,9 +6771,17 @@ void ExpanseAudioProcessorEditor::timerCallback()
             repaint();
         }
     }
-    if (!presetBrowserOpen && !duckView && isShowing() && (!convolutionSelected || (selectedEngine == 2 && hybridAlgorithmicPage)))
+    const bool algorithmicGraphVisible = !presetBrowserOpen && !duckView && !designerView && isShowing()
+        && (!convolutionSelected || (selectedEngine == 2 && hybridAlgorithmicPage));
+    if (!algorithmicGraphVisible && algorithmicGraphWasVisible)
     {
-        const auto settings = processor.getRoomSettings();
+        responseWorker.cancel();
+        lastResponseRate = 0; // remeasure on return, even when controls did not change
+    }
+    algorithmicGraphWasVisible = algorithmicGraphVisible;
+    if (algorithmicGraphVisible)
+    {
+        auto settings = processor.getRoomSettings();
         auto shapeSettings = processor.getWetShapeSettings();
         if (shapeSettings.mode == expansefx::reverb::ShapeMode::natural)
             shapeSettings.timeSeconds = expansefx::reverb::shapeTimeDefault;
@@ -6568,6 +6789,9 @@ void ExpanseAudioProcessorEditor::timerCallback()
             shapeSettings.releaseSeconds = expansefx::reverb::shapeReleaseDefault;
         const int rate = processor.getRoomResponseRate();
         const auto type = processor.getReverbType();
+        // Hidden type-specific parameters cannot affect this measurement.
+        // Canonicalise the graph request only, never the actual audio state.
+        expansefx::reverb::canonicaliseResponseSettings(settings, type);
         const auto space = type == expansefx::reverb::Type::room ? processor.getRoomSpace() : expansefx::reverb::RoomSpace::standard;
         const auto hallSpace = type == expansefx::reverb::Type::hall ? processor.getHallSpace() : expansefx::reverb::HallSpace::concertHall;
         const auto chamberSpace = type == expansefx::reverb::Type::chamber ? processor.getChamberSpace() : expansefx::reverb::ChamberSpace::echoChamber;
@@ -6578,21 +6802,22 @@ void ExpanseAudioProcessorEditor::timerCallback()
         const auto shimmerSpace = type == expansefx::reverb::Type::shimmer ? processor.getShimmerSpace() : expansefx::reverb::ShimmerSpace::classic;
         const auto cloudSpace = type == expansefx::reverb::Type::cloud ? processor.getCloudSpace() : expansefx::reverb::CloudSpace::classic;
         const auto granularSpace = type == expansefx::reverb::Type::granular ? processor.getGranularSpace() : expansefx::reverb::GranularSpace::classic;
+        const auto resonatorSpace = type == expansefx::reverb::Type::resonator ? processor.getResonatorSpace() : expansefx::reverb::ResonatorSpace::harmonic;
         responseRequestTicks = juce::jmin(3, responseRequestTicks + 1);
-        if (shapeSettings != pendingResponseShape || settings != pendingResponseSettings || rate != pendingResponseRate || type != pendingResponseType || space != pendingResponseSpace || hallSpace != pendingResponseHallSpace || chamberSpace != pendingResponseChamberSpace || plateSpace != pendingResponsePlateSpace || ambienceSpace != pendingResponseAmbienceSpace || vintageSpace != pendingResponseVintageSpace || springSpace != pendingResponseSpringSpace || shimmerSpace != pendingResponseShimmerSpace || cloudSpace != pendingResponseCloudSpace || granularSpace != pendingResponseGranularSpace)
+        if (shapeSettings != pendingResponseShape || settings != pendingResponseSettings || rate != pendingResponseRate || type != pendingResponseType || space != pendingResponseSpace || hallSpace != pendingResponseHallSpace || chamberSpace != pendingResponseChamberSpace || plateSpace != pendingResponsePlateSpace || ambienceSpace != pendingResponseAmbienceSpace || vintageSpace != pendingResponseVintageSpace || springSpace != pendingResponseSpringSpace || shimmerSpace != pendingResponseShimmerSpace || cloudSpace != pendingResponseCloudSpace || granularSpace != pendingResponseGranularSpace || resonatorSpace != pendingResponseResonatorSpace)
         {
-            pendingResponseShape = shapeSettings; pendingResponseSettings = settings; pendingResponseRate = rate; pendingResponseType = type; pendingResponseSpace = space; pendingResponseHallSpace = hallSpace; pendingResponseChamberSpace = chamberSpace; pendingResponsePlateSpace = plateSpace; pendingResponseAmbienceSpace = ambienceSpace; pendingResponseVintageSpace = vintageSpace; pendingResponseSpringSpace = springSpace; pendingResponseShimmerSpace = shimmerSpace; pendingResponseCloudSpace = cloudSpace; pendingResponseGranularSpace = granularSpace; responseTicks = 0;
+            pendingResponseShape = shapeSettings; pendingResponseSettings = settings; pendingResponseRate = rate; pendingResponseType = type; pendingResponseSpace = space; pendingResponseHallSpace = hallSpace; pendingResponseChamberSpace = chamberSpace; pendingResponsePlateSpace = plateSpace; pendingResponseAmbienceSpace = ambienceSpace; pendingResponseVintageSpace = vintageSpace; pendingResponseSpringSpace = springSpace; pendingResponseShimmerSpace = shimmerSpace; pendingResponseCloudSpace = cloudSpace; pendingResponseGranularSpace = granularSpace; pendingResponseResonatorSpace = resonatorSpace; responseTicks = 0;
         }
         else responseTicks = juce::jmin(3, responseTicks + 1);
         const bool preview = responseTicks < 3 && lastResponseRate != 0 && rate > 32000;
         const int measurementRate = preview ? juce::jmin(rate, 32000) : rate;
-        const bool responseTypeChanged = shapeSettings.mode != lastResponseShape.mode || type != lastResponseType || space != lastResponseSpace || hallSpace != lastResponseHallSpace || chamberSpace != lastResponseChamberSpace || plateSpace != lastResponsePlateSpace || ambienceSpace != lastResponseAmbienceSpace || vintageSpace != lastResponseVintageSpace || springSpace != lastResponseSpringSpace || shimmerSpace != lastResponseShimmerSpace || cloudSpace != lastResponseCloudSpace || granularSpace != lastResponseGranularSpace;
+        const bool responseTypeChanged = shapeSettings.mode != lastResponseShape.mode || type != lastResponseType || space != lastResponseSpace || hallSpace != lastResponseHallSpace || chamberSpace != lastResponseChamberSpace || plateSpace != lastResponsePlateSpace || ambienceSpace != lastResponseAmbienceSpace || vintageSpace != lastResponseVintageSpace || springSpace != lastResponseSpringSpace || shimmerSpace != lastResponseShimmerSpace || cloudSpace != lastResponseCloudSpace || granularSpace != lastResponseGranularSpace || resonatorSpace != lastResponseResonatorSpace;
         if ((lastResponseRate == 0 || responseTypeChanged || responseRequestTicks >= 3)
-            && (shapeSettings != lastResponseShape || settings != lastResponseSettings || measurementRate != lastResponseRate || preview != lastResponsePreview || type != lastResponseType || space != lastResponseSpace || hallSpace != lastResponseHallSpace || chamberSpace != lastResponseChamberSpace || plateSpace != lastResponsePlateSpace || ambienceSpace != lastResponseAmbienceSpace || vintageSpace != lastResponseVintageSpace || springSpace != lastResponseSpringSpace || shimmerSpace != lastResponseShimmerSpace || cloudSpace != lastResponseCloudSpace || granularSpace != lastResponseGranularSpace))
+            && (shapeSettings != lastResponseShape || settings != lastResponseSettings || measurementRate != lastResponseRate || preview != lastResponsePreview || type != lastResponseType || space != lastResponseSpace || hallSpace != lastResponseHallSpace || chamberSpace != lastResponseChamberSpace || plateSpace != lastResponsePlateSpace || ambienceSpace != lastResponseAmbienceSpace || vintageSpace != lastResponseVintageSpace || springSpace != lastResponseSpringSpace || shimmerSpace != lastResponseShimmerSpace || cloudSpace != lastResponseCloudSpace || granularSpace != lastResponseGranularSpace || resonatorSpace != lastResponseResonatorSpace))
         {
             lastResponseShape = shapeSettings; lastResponseSettings = settings; lastResponseRate = measurementRate;
-            lastResponsePreview = preview; lastResponseType = type; lastResponseSpace = space; lastResponseHallSpace = hallSpace; lastResponseChamberSpace = chamberSpace; lastResponsePlateSpace = plateSpace; lastResponseAmbienceSpace = ambienceSpace; lastResponseVintageSpace = vintageSpace; lastResponseSpringSpace = springSpace; lastResponseShimmerSpace = shimmerSpace; lastResponseCloudSpace = cloudSpace; lastResponseGranularSpace = granularSpace; responseRequestTicks = 0;
-            responseWorker.request(settings, measurementRate, preview, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shapeSettings, shimmerSpace, cloudSpace, granularSpace);
+            lastResponsePreview = preview; lastResponseType = type; lastResponseSpace = space; lastResponseHallSpace = hallSpace; lastResponseChamberSpace = chamberSpace; lastResponsePlateSpace = plateSpace; lastResponseAmbienceSpace = ambienceSpace; lastResponseVintageSpace = vintageSpace; lastResponseSpringSpace = springSpace; lastResponseShimmerSpace = shimmerSpace; lastResponseCloudSpace = cloudSpace; lastResponseGranularSpace = granularSpace; lastResponseResonatorSpace = resonatorSpace; responseRequestTicks = 0;
+            responseWorker.request(settings, measurementRate, preview, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shapeSettings, shimmerSpace, cloudSpace, granularSpace, resonatorSpace);
         }
         if (responseWorker.take(roomResponse) || responseTypeChanged)
         {

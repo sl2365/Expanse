@@ -14,7 +14,7 @@ struct ParameterSpec
     float minimum, maximum, interval, initial, centre;
     int decimals;
 };
-inline constexpr std::array<ParameterSpec, 16> parameters {{
+inline constexpr std::array<ParameterSpec, 26> parameters {{
     { "reverbTime", "Time", "TIME", "Target duration of the reverberation tail; Refined algorithms use TIME as a nominal low-frequency decay target.", "s", 0.1f, 30.0f, 0.01f, 2.0f, 2.0f, 2 },
     { "reverbSize", "Size", "SIZE", "Relative size of the virtual acoustic space.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
     { "reverbPreDelay", "Pre-Delay", "PRE-DLY", "Time before the first reverberant sound.", "ms", 0.0f, 500.0f, 0.1f, 20.0f, 30.0f, 1 },
@@ -30,7 +30,17 @@ inline constexpr std::array<ParameterSpec, 16> parameters {{
     { "reverbLowTime", "Low Time", "LO TIME", "Low-band decay relative to TIME; 100% is unchanged, maximum 30 seconds.", "%", 50.0f, 200.0f, 0.1f, 100.0f, 100.0f, 1 },
     { "reverbHighTime", "High Time", "HI TIME", "High-band decay relative to TIME, Damping and Space; 100% is unchanged, maximum 30 seconds.", "%", 50.0f, 200.0f, 0.1f, 100.0f, 100.0f, 1 },
     { "shimmerShift", "Shimmer Pitch Shift", "SHIFT", "Pitch interval of the recirculating shimmer signal; zero disables pitch shifting.", "st", -12.0f, 12.0f, 1.0f, 12.0f, 0.0f, 0 },
-    { "shimmerAmount", "Shimmer Amount", "SHIM", "Amount of pitch-shifted feedback in the reverb tail; zero disables pitch shifting.", "%", 0.0f, 100.0f, 0.1f, 45.0f, 50.0f, 1 }
+    { "shimmerAmount", "Shimmer Amount", "SHIM", "Amount of pitch-shifted feedback in the reverb tail; zero disables pitch shifting.", "%", 0.0f, 100.0f, 0.1f, 45.0f, 50.0f, 1 },
+    { "granularGrainSize", "Granular Grain Size", "G SIZE", "Length of the individual grains relative to the selected Granular space; 50% preserves its normal length.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "granularScatter", "Granular Scatter", "SCAT", "Variation of grain playback speed and history position; 50% preserves the selected space.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "springTension", "Spring Tension", "TENS", "Effective spring travel time; greater tension shortens the waveguide and raises its resonant frequencies.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "springDispersion", "Spring Dispersion", "DISP", "Frequency-dependent spreading through the spring waveguide; 50% preserves the selected spring voicing.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "designerGeometry", "Designer Geometry", "GEOM", "Relative path lengths and reflection timing; low gives tightly tuned metallic clusters, high gives widely spread irregular echoes.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "designerCoupling", "Designer Coupling", "COUPLE", "Feedback path exchange, excitation and scattering; low isolates comb-like repeats, high produces a connected diffuse field.", "%", 0.0f, 100.0f, 0.1f, 65.0f, 50.0f, 1 },
+    { "designerReflectionShape", "Designer Reflection Shape", "ER SHP", "Early-reflection envelope; low concentrates energy at the first arrivals, high builds towards the later arrivals. 50% is unchanged.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "designerReflectionWidth", "Designer Reflection Width", "ER WID", "Stereo width of the early reflections alone; 0% mono, 50% unchanged, 100% expanded stereo.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "designerFeedbackColour", "Designer Feedback Colour", "COLOUR", "Frequency-selective feedback losses; low produces a hollow mid-scooped tail, high concentrates the tail around the midrange. 50% is unchanged.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "designerFeedbackDispersion", "Designer Feedback Dispersion", "DISP", "Frequency-dependent phase spreading inside the feedback network; increases chirping and smearing on each circulation. 0% is off.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 }
 }};
 using AlgorithmicSettings = std::array<float, parameters.size()>;
 }

@@ -30,22 +30,22 @@ class Granular
     };
     struct Coefficients
     {
-        float size=1, pre=0, diffusion=.75f, density=.75f, damping=1, width=1, balance=.7f;
+        float size=1, pre=0, diffusion=.75f, density=.75f, damping=1, width=1, balance=.7f, grainLength=1, scatter=1;
         std::array<float,4> gain{}, highGain{};
     } current,target;
 public:
-    void prepare(double sampleRate, const Settings& settings, GranularSpace space = GranularSpace::classic, float loTime = 100.f, float hiTime = 100.f)
+    void prepare(double sampleRate, const Settings& settings, GranularSpace space = GranularSpace::classic, float loTime = 100.f, float hiTime = 100.f, float grainSize = 50.f, float scatter = 50.f)
     {
         rate=static_cast<float>(std::max(8000.0,sampleRate));
         for(auto& d:pre) d.prepare(static_cast<std::size_t>(rate*0.500f)+4);
         for(auto& d:early) d.prepare(static_cast<std::size_t>(rate*.25f)+4);
         for(std::size_t i=0;i<tank.size();++i)
             tank[i].prepare(static_cast<std::size_t>(rate*times[i]*1.55f*1.65f)+4);
-        for(auto& d:history) d.prepare(static_cast<std::size_t>(rate*1.20f)+4);
+        for(auto& d:history) d.prepare(static_cast<std::size_t>(rate*2.0f)+4);
         fast=1-std::exp(-1.0f/(.020f*rate));
         slow=1-std::exp(-1.0f/(.100f*rate));
         bandPole=1.f-std::exp(-6.283185307f*700.f/rate);
-        configured=false; setSettings(settings,space,loTime,hiTime); reset();
+        configured=false; setSettings(settings,space,loTime,hiTime,grainSize,scatter); reset();
     }
     void reset() noexcept
     {
@@ -58,13 +58,18 @@ public:
             for(std::size_t i=0;i<4;++i)
                 startGrain(grains[ch][i],static_cast<float>((i*2+(i>=2?1:0))%4)*.25f + (ch? .125f:0.f));
     }
-    void setSettings(const Settings& s, GranularSpace space = GranularSpace::classic, float loTime = 100.f, float hiTime = 100.f) noexcept
+    void setSettings(const Settings& s, GranularSpace space = GranularSpace::classic, float loTime = 100.f, float hiTime = 100.f, float grainSize = 50.f, float scatter = 50.f) noexcept
     {
         const int nextSpace=std::clamp(static_cast<int>(space),0,granularSpaceCount-1);
         const float loRatio=std::clamp(loTime*.01f,.5f,2.f), hiRatio=std::clamp(hiTime*.01f,.5f,2.f);
         const bool first=!configured || nextSpace!=selectedSpace;
         const bool bandChanged=loRatio!=previousLo || hiRatio!=previousHi;
-        if(!first && !bandChanged && s==previous) return;
+        const float lengthAmount=std::clamp(grainSize,0.f,100.f);
+        const float scatterAmount=std::clamp(scatter,0.f,100.f);
+        const float lengthScale=lengthAmount<=50.f?1.f+.017f*(lengthAmount-50.f):1.f+.03f*(lengthAmount-50.f);
+        const float scatterScale=scatterAmount<=50.f?1.f+.02f*(scatterAmount-50.f):1.f+.04f*(scatterAmount-50.f);
+        if(!first && !bandChanged && s==previous && lengthScale==target.grainLength && scatterScale==target.scatter) return;
+        target.grainLength=lengthScale; target.scatter=scatterScale;
         selectedSpace=nextSpace;
         const auto& profile=granularProfiles[static_cast<std::size_t>(selectedSpace)];
         if(first) toneCoefficient=1.f-std::exp(-6.283185307f*std::min(profile.toneHz,rate*.45f)/rate);
@@ -100,6 +105,7 @@ public:
         smooth(current.diffusion,target.diffusion,fast); smooth(current.density,target.density,fast);
         smooth(current.damping,target.damping,fast); smooth(current.width,target.width,fast);
         smooth(current.balance,target.balance,fast);
+        smooth(current.grainLength,target.grainLength,fast); smooth(current.scatter,target.scatter,fast);
         const auto predelay=[&](DelayLine& d,float x){
             const float y=current.pre<1.f?x+current.pre*(d.read(1.f)-x):d.read(current.pre); d.push(x); return y;
         };
@@ -167,10 +173,17 @@ private:
     {
         const auto& profile=granularProfiles[static_cast<std::size_t>(selectedSpace)];
         const float diffusion=current.diffusion;
-        const float duration=rate*(.035f+.055f*diffusion)*(.8f+.2f*current.size)*profile.duration;
+        const float duration=rate*(.035f+.055f*diffusion)*(.8f+.2f*current.size)*profile.duration*current.grainLength;
         // Latch grain rate and position; a minority play backwards.
-        const float speed=random()<.30f*diffusion*profile.reverse?-1.f:1.f+(random()*2.f-1.f)*(.04f+.16f*diffusion)*profile.jitter;
-        const float age=rate*(.032f+(.022f+.065f*diffusion)*random())*current.size*profile.age;
+        // Zero scatter gives coherent forward grains; high scatter also increases
+        // reverse events, rather than just subtly varying their playback rate.
+        const float reverseChance=std::min(.85f,.30f*diffusion*profile.reverse*current.scatter);
+        const float speed=random()<reverseChance?-1.f:std::clamp(1.f+(random()*2.f-1.f)*(.04f+.16f*diffusion)*profile.jitter*current.scatter,.35f,2.2f);
+        const float position=random();
+        const float scattered=current.scatter==1.f?position:(.5f+(position-.5f)*current.scatter);
+        // Extend the pickup range in both directions without piling random
+        // positions up at the old endpoints. Keep the history age positive.
+        const float age=rate*std::max(.002f,.032f+(.022f+.065f*diffusion)*scattered)*current.size*profile.age;
         g.phase=phase; g.step=1.f/duration; g.ageStep=1.f-speed;
         g.age=std::max(2.f,age)+phase*duration*g.ageStep;
         // Forward reads cannot catch up with the write head, even at small SIZE.

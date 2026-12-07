@@ -12,12 +12,14 @@
 #include "ExpanseShimmer.h"
 #include "ExpanseCloud.h"
 #include "ExpanseGranular.h"
+#include "ExpanseResonator.h"
+#include "ExpanseDesigner.h"
 
 namespace expansefx::reverb
 {
-enum class Type { ambience = 0, chamber, cloud, granular, hall, plate, room, shimmer, spring, vintage };
-inline constexpr int typeCount = 10;
-inline constexpr std::array<const char*, typeCount> typeNames {{ "Ambience", "Chamber", "Cloud", "Granular", "Hall", "Plate", "Room", "Shimmer", "Spring", "Vintage" }};
+enum class Type { ambience = 0, chamber, cloud, designer, granular, hall, plate, resonator, room, shimmer, spring, vintage };
+inline constexpr int typeCount = 12;
+inline constexpr std::array<const char*, typeCount> typeNames {{ "Ambience", "Chamber", "Cloud", "Designer", "Granular", "Hall", "Plate", "Resonator", "Room", "Shimmer", "Spring", "Vintage" }};
 inline constexpr auto typeParameterId = "reverbType";
 
 // All networks are preallocated. A selection starts a 30 ms transition from
@@ -26,23 +28,24 @@ inline constexpr auto typeParameterId = "reverbType";
 class Algorithmic
 {
 public:
-    void prepare(double rate, const AlgorithmicSettings& values, Type type, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic)
+    void prepare(double rate, const AlgorithmicSettings& values, Type type, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic, ResonatorSpace resonatorSpace = ResonatorSpace::harmonic)
     {
         const auto settings = coreSettings(values);
         tone.prepare(rate); modulation.prepare(rate);
-        room.prepare(rate, settings, space, values[12], values[13]); hall.prepare(rate, settings, hallSpace, values[12], values[13]); chamber.prepare(rate, settings, chamberSpace, values[12], values[13]); plate.prepare(rate, settings, plateSpace, values[12], values[13]); ambience.prepare(rate, settings, ambienceSpace, values[12], values[13]); vintage.prepare(rate, settings, vintageSpace, values[12], values[13]); spring.prepare(rate, settings, springSpace, values[12], values[13]); shimmer.prepare(rate, settings, values[12], values[13], values[14], values[15], shimmerSpace); cloud.prepare(rate, settings, cloudSpace, values[12], values[13]); granular.prepare(rate, settings, granularSpace, values[12], values[13]);
+        room.prepare(rate, settings, space, values[12], values[13]); hall.prepare(rate, settings, hallSpace, values[12], values[13]); chamber.prepare(rate, settings, chamberSpace, values[12], values[13]); plate.prepare(rate, settings, plateSpace, values[12], values[13]); ambience.prepare(rate, settings, ambienceSpace, values[12], values[13]); vintage.prepare(rate, settings, vintageSpace, values[12], values[13]); spring.prepare(rate, settings, springSpace, values[12], values[13], values[18], values[19]); shimmer.prepare(rate, settings, values[12], values[13], values[14], values[15], shimmerSpace); cloud.prepare(rate, settings, cloudSpace, values[12], values[13]); granular.prepare(rate, settings, granularSpace, values[12], values[13], values[16], values[17]); resonator.prepare(rate, settings, resonatorSpace, values[12], values[13]);
+        designer.prepare(rate, settings, values[12], values[13], values[20], values[21], values[22], values[23], values[24], values[25]);
         fadeLength = std::max(1, static_cast<int>(rate * 0.030));
         spaceFadeDownStep = 1.0f / static_cast<float>(std::max(1, static_cast<int>(rate * 0.025)));
         spaceFadeUpStep = 1.0f / static_cast<float>(std::max(1, static_cast<int>(rate * 0.100)));
         sleep();
-        setSettings(values, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace);
+        setSettings(values, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace, resonatorSpace);
     }
     void sleep() noexcept
     {
         for (int i = 0; i < typeCount; ++i) deactivate(i);
         weights.fill(0.0f); remaining = 0; target = -1; tone.reset(); modulation.reset();
     }
-    void setSettings(const AlgorithmicSettings& values, Type type, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic) noexcept
+    void setSettings(const AlgorithmicSettings& values, Type type, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic, ResonatorSpace resonatorSpace = ResonatorSpace::harmonic) noexcept
     {
         tone.set(values[8], values[9]);
         modulation.set(values[10], values[11], values[6]);
@@ -59,8 +62,8 @@ public:
         // coalesced to the newest profile; ordinary knob changes still use
         // the engine's own parameter smoothing. No additional tanks/buffers.
         const std::array<int, typeCount> requested {{
-            static_cast<int>(ambienceSpace), static_cast<int>(chamberSpace), static_cast<int>(cloudSpace), static_cast<int>(granularSpace),
-            static_cast<int>(hallSpace), static_cast<int>(plateSpace), static_cast<int>(space),
+            static_cast<int>(ambienceSpace), static_cast<int>(chamberSpace), static_cast<int>(cloudSpace), 0, static_cast<int>(granularSpace),
+            static_cast<int>(hallSpace), static_cast<int>(plateSpace), static_cast<int>(resonatorSpace), static_cast<int>(space),
             static_cast<int>(shimmerSpace), static_cast<int>(springSpace), static_cast<int>(vintageSpace) }};
         pendingValues = values;
         for (int i = 0; i < typeCount; ++i)
@@ -114,12 +117,14 @@ private:
             case Type::ambience: ambience.setSettings(settings, static_cast<AmbienceSpace>(profile), values[12], values[13]); break;
             case Type::chamber: chamber.setSettings(settings, static_cast<ChamberSpace>(profile), values[12], values[13]); break;
             case Type::cloud: cloud.setSettings(settings, static_cast<CloudSpace>(profile), values[12], values[13]); break;
-            case Type::granular: granular.setSettings(settings, static_cast<GranularSpace>(profile), values[12], values[13]); break;
+            case Type::designer: designer.setSettings(settings, values[12], values[13], values[20], values[21], values[22], values[23], values[24], values[25]); break;
+            case Type::granular: granular.setSettings(settings, static_cast<GranularSpace>(profile), values[12], values[13], values[16], values[17]); break;
             case Type::hall: hall.setSettings(settings, static_cast<HallSpace>(profile), values[12], values[13]); break;
             case Type::plate: plate.setSettings(settings, static_cast<PlateSpace>(profile), values[12], values[13]); break;
+            case Type::resonator: resonator.setSettings(settings, static_cast<ResonatorSpace>(profile), values[12], values[13]); break;
             case Type::room: room.setSettings(settings, static_cast<RoomSpace>(profile), values[12], values[13]); break;
             case Type::shimmer: shimmer.setSettings(settings, values[12], values[13], values[14], values[15], static_cast<ShimmerSpace>(profile)); break;
-            case Type::spring: spring.setSettings(settings, static_cast<SpringSpace>(profile), values[12], values[13]); break;
+            case Type::spring: spring.setSettings(settings, static_cast<SpringSpace>(profile), values[12], values[13], values[18], values[19]); break;
             case Type::vintage: vintage.setSettings(settings, static_cast<VintageSpace>(profile), values[12], values[13]); break;
         }
     }
@@ -155,9 +160,11 @@ private:
             case Type::ambience: return ambience.process(l,r);
             case Type::chamber: return chamber.process(l,r);
             case Type::cloud: return cloud.process(l,r);
+            case Type::designer: return designer.process(l,r);
             case Type::granular: return granular.process(l,r);
             case Type::hall: return hall.process(l,r);
             case Type::plate: return plate.process(l,r);
+            case Type::resonator: return resonator.process(l,r);
             case Type::room: return room.process(l,r);
             case Type::shimmer: return shimmer.process(l,r);
             case Type::spring: return spring.process(l,r);
@@ -171,9 +178,11 @@ private:
             case Type::ambience: ambience.reset(); break;
             case Type::chamber: chamber.reset(); break;
             case Type::cloud: cloud.reset(); break;
+            case Type::designer: designer.reset(); break;
             case Type::granular: granular.reset(); break;
             case Type::hall: hall.reset(); break;
             case Type::plate: plate.reset(); break;
+            case Type::resonator: resonator.reset(); break;
             case Type::room: room.reset(); break;
             case Type::shimmer: shimmer.reset(); break;
             case Type::spring: spring.reset(); break;
@@ -203,6 +212,8 @@ private:
     Shimmer shimmer;
     Cloud cloud;
     Granular granular;
+    Designer designer;
+    Resonator resonator;
     std::array<float, typeCount> weights {}, start {};
     std::array<bool, typeCount> awake {};
     int fadeLength = 1, remaining = 0, target = -1;

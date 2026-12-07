@@ -5,6 +5,8 @@
 #include "ExpanseAlgorithmic.h"
 #include "ExpanseWetShape.h"
 #include "ExpanseDucking.h"
+#include "ExpanseWetFreeze.h"
+#include <limits>
 #include "ExpanseConvolution.h"
 #include "ExpanseLiveChorus.h"
 #include "ExpanseLiveCharacter.h"
@@ -37,7 +39,7 @@ public:
     // host bypass flag. JUCE supplies the separate native bypass parameter.
     // Keep CC capture in both audio callbacks, including host bypass.
     // Conservative upper bound for all algorithmic settings, including pre-delay.
-    double getTailLengthSeconds() const override { return 35.0; }
+    double getTailLengthSeconds() const override { return load(raw.wetFreeze) >= 0.5f ? std::numeric_limits<double>::infinity() : 35.0; }
     expansefx::reverb::AlgorithmicSettings getRoomSettings() const noexcept;
     expansefx::reverb::Type getReverbType() const noexcept;
     expansefx::reverb::RoomSpace getRoomSpace() const noexcept;
@@ -50,6 +52,7 @@ public:
     expansefx::reverb::ShimmerSpace getShimmerSpace() const noexcept;
     expansefx::reverb::CloudSpace getCloudSpace() const noexcept;
     expansefx::reverb::GranularSpace getGranularSpace() const noexcept;
+    expansefx::reverb::ResonatorSpace getResonatorSpace() const noexcept;
     expansefx::reverb::ShapeSettings getWetShapeSettings() const noexcept;
     float getDuckingReductionDb() const noexcept { return duckingReduction.load(std::memory_order_relaxed); }
     int getEngineSelection() const noexcept;
@@ -143,7 +146,7 @@ private:
     void updateMidiCapture();
     void loadMidiMappings();
     void saveMidiMappings() const;
-    static constexpr int stateSchemaVersion = 45;
+    static constexpr int stateSchemaVersion = 51;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
@@ -163,8 +166,10 @@ private:
         std::atomic<float>* shimmerSpace = nullptr;
         std::atomic<float>* cloudSpace = nullptr;
         std::atomic<float>* granularSpace = nullptr;
+        std::atomic<float>* resonatorSpace = nullptr;
         std::atomic<float>* reverbEngine = nullptr;
         std::atomic<float>* hybridBalance = nullptr;
+        std::atomic<float>* wetFreeze = nullptr;
         std::atomic<float>* wetShape = nullptr;
         std::atomic<float>* wetShapeTime = nullptr;
         std::atomic<float>* wetShapeRelease = nullptr;
@@ -203,11 +208,10 @@ private:
     void setSavedParameterState(const juce::ValueTree&);
     static float load(const std::atomic<float>*) noexcept;
     bool isSequencerTargetAssigned(int targetChoice) const noexcept;
-    float sequencerTargetDepth(int targetChoice) const noexcept;
     float sequencerModulatedValue(
         int targetChoice, float baseValue, float canonicalSequenceValue,
         bool bipolar, bool unipolarNegative,
-        juce::RangedAudioParameter* valueParameter = nullptr) const noexcept;
+        const expansefx::sequencer::TargetDepths& targetDepths) const noexcept;
 
     static float sanitiseSample(float sample, float limit) noexcept;
 
@@ -215,7 +219,7 @@ private:
     double sequencerFreePhase = 0.0;
     int sequencerHeldNotes = 0;
     float previousSequencerCanonical = 1.0f;
-    float sequencerGateGain = 1.0f;
+    float sequencerGateGain = 1.0f, gateSmoothing = 1.0f;
     std::array<juce::RangedAudioParameter*, expansefx::sequencer::targets.size()>
         sequencerTargetParameters {};
     mutable std::array<std::atomic<float>, expansefx::sequencer::targets.size()>
@@ -225,6 +229,8 @@ private:
     std::atomic<int> responseRate { 44100 };
     expansefx::reverb::Algorithmic reverb;
     expansefx::reverb::WetShape wetShape;
+    expansefx::reverb::WetFreeze wetFreeze;
+    std::atomic<bool> freezeResetRequested { false };
     expansefx::reverb::WetDucking wetDucking;
     std::atomic<float> duckingReduction { 0.0f };
     expansefx::reverb::ConvolutionLoader convolution;

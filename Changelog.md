@@ -1,4 +1,107 @@
+## v1.79.3 — Duck panel alignment (2026-12-07)
+
+- Bring the ducking knob columns closer together (82 px pitch), retaining the existing knob sizes, row positions and panel centre. Align GAIN REDUCTION and the live dB value with opposite edges of the existing meter.
+- GUI only; static source and geometry checks passed. Windows build and host visuals remain unverified.
+
+## v1.79.2 — Exact Dusk zoom-menu implementation (2026-12-07)
+
+- Port the supplied Dusk v1.31.1 native popup font, item renderer, section header renderer and sizing, and popup options. Remove guessed 14 px font, fixed width, custom ticks, divider, and layout border overrides. Keep live percentage heading, theme colours and existing zoom/default actions; native content sizing may expand for the longer heading.
+- GUI only. Windows compilation and host visual comparison remain unverified.
+
+## v1.79.1 — Dusk zoom-menu visual consistency (2026-12-07)
+
+- Match the supplied Dusk screenshot: 128 px minimum width, 19 px option rows, 18 px header, 1 px divider, 2 px border, 14 px font (estimated from screenshot), aligned tick gutter and text insets. Measure and widen only if the live GUI Zoom percentage heading requires it.
+- Keep theme colours, 75–300% options, exact-match tick, Set as Default, current zoom heading and all other popup styles unchanged. No DSP, parameter, theme schema or preset changes. Windows build and actual visual comparison remain unverified.
+
+## v1.79.0 — Shared theme and zoom consistency (2026-12-07)
+
+- Keep `.xml` themes; replace Load chooser with a sorted recursive theme menu, with folder submenus and an associated-file tick. Save confirms and writes the associated file directly; Save As selects a destination. Scale the floating Theme Editor with GUI zoom.
+- Show live zoom in the logo menu header, retain documented 12 px text/19 px rows/75 px minimum width, allow extra width for the header, and use the same theme-aware icon colour for MIDI Map and preset browser.
+- Match disabled SH REL knob, heading and separate value alpha to SHIFT/SHIM. Switch release version to v1.79.0.
+- GUI and theme file workflow only; audio, state schema, parameter IDs and Resources unchanged. Windows compilation and Dusk visual parity remain unverified.
+
 # Expanse Changelog
+
+## v0.1.78 — 2026-12-07
+
+- Remove the Designer-only DESIGN dropdown. Restore visible disabled SHIFT and SHIM in Designer. Add a three-slider icon beside DUCK to replace the response graph with all six Designer controls in three labelled columns; toggle back to the graph or select DUCK for its existing controls. Other SPACE selectors and IR controls are unchanged. No change to dimensions, DSP, parameters, schema 51, presets or sequencer.
+- Suspend graph rendering while Designer controls occupy the panel and remeasure on return. Static layout/state and unchanged-source checks passed; Windows build and DAW visuals remain unverified. Resources excluded.
+
+## v0.1.77 — 2026-12-07
+
+- Snapshot enabled sequencer target assignments once per audio block instead of repeatedly scanning 16 slots for each parameter. Retain the first enabled assignment, zero depth, original modulation mapping, and animated parameter display. Cache gate smoothing at prepare and skip the settled unity gate when inactive. No new allocations.
+- Cancel both preview and settled decay-graph renders when the graph is hidden; refresh on return and exclude inactive type-specific parameters from graph change detection. Keep the same full-rate measurement, time axis and response integration.
+- No reverb engine, convolution, freeze, shape, ducking, parameter ID, schema 51, layout or preset changes. A shared delay-line read experiment had no consistent standalone speed benefit and was discarded.
+- Standalone C++17 warning-as-error tests: 216 factory renders with matching audio hashes across four sample rates, 48 matching graph hashes, worker cancellation/restart checks, 480,000 target lookup comparisons and 400,000 gate sample comparisons. Actual Windows build, host automation, CPU and subjective listening remain unverified; no overall CPU percentage claimed. Resources excluded.
+
+## v0.1.76 — 2026-12-07
+
+- Keep the complete contextual top bar visible and interactive while the preset browser is open, including engine radios and Hybrid link, TYPE/SPACE/DESIGN, convolution BLEND and WAV controls, Freeze and THEME. Continue IR filename/export readiness updates while browsing; keep response measurements gated as before.
+- Move browser MIX and Mix Lock into the existing right-hand browser action column, compacting the three save/folder buttons without resizing the preset list or window. Normal panel geometry, DSP, presets, parameters, schema 51 and sequencer unchanged. Static visibility and geometry checks passed; Windows build and host visuals remain unverified. Resources excluded.
+
+## v0.1.75 — 2026-12-07
+
+- Fix both C4456 shadowed local declarations in Designer feedback coloration and dispersion by renaming variables only. No DSP, GUI, parameter or schema change.
+- Add a separately distributed starter factory bank: 54 complete schema-51 algorithmic presets in 12 type folders (48 SPACE profiles and six Designer configurations). No automatic installation, external IR dependencies or new runtime code.
+- Validate 204 parameter entries per preset against current source definitions, ranges and steps. GCC C++17 shadow-warning-as-error build passes; 216 two-second algorithmic renders at four sample rates are finite and non-silent, with identical before/after sample hashes. Windows rebuild, actual host preset loading, listening/level balancing and CPU profiling remain unverified. Resources excluded.
+
+## v0.1.74 — 2026-12-07
+
+- Extend Designer with ER SHP (energy-normalised early-arrival envelope), ER WID (early-only stereo width), COLOUR (complementary notch/bandpass feedback coloration), and DISP (eight short dispersive feedback allpasses). Neutral values 50/50/50/0 preserve the previous algorithm, including GEOM and COUPLE at non-default settings. Smooth changes, preallocate dispersion buffers, bypass neutral optional feedback stages, and compensate nominal travel time for dispersion.
+- DESIGN selector occupies the otherwise vacant SPACE position; Geometry, Reflections and Feedback pages share the existing two-knob column. No change to window dimensions, common knobs or other types. Page selection is editor-only. New parameters are saved, host-automatable, MIDI-learnable and sequencer targets 45–48; strict schema 51, no development-state migration.
+- Four-rate C++17 warning-as-error tests: 80 control endpoint comparisons, 256 extreme/automation runs, 64 eight-second long-TIME stress runs, ten response worker renders, 36 exact neutral Designer hashes (6,841,800 sample values) plus eight matching default hashes and 80 matching other-engine hashes (7,602,000 values). Windows build, GUI, subjective audibility and CPU unverified. Resources excluded.
+
+## v0.1.73 — 2026-12-07
+
+- Strengthen Designer GEOM: near-coincident tuned feedback delays and tightly grouped early reflections at 0%; more widely separated path ratios (0.12–2.06) and irregular early taps at 100%. Keep the original 50% mapping, existing buffers and independent SIZE control.
+- Strengthen COUPLE: more isolated feedback rotation and excitation concentrated into the first stereo pair at low settings; faster approach to full coupling and distributed excitation at high settings. Intermediate output scattering also follows coupling while preserving DIFF endpoints. Long-TIME excitation compensation reduces excessive coherent peaks at the new extremes without shortening decay. Default GEOM 50% / COUPLE 65% unchanged; all other engines, layout, parameter IDs, schema 50 and sequencer unchanged.
+- Four-rate standalone C++17 warning-as-error checks: 64 control endpoint comparisons, 256 extreme/automation runs, 32 eight-second long-TIME stress runs, two response-worker renders, 64 before/after default-distance comparisons and eight matching Designer default hashes (3,040,800 sample values), plus 80 matching other-engine hashes (7,602,000 values). No new sanitizer run. Windows build, listening, actual GUI and CPU unverified.
+
+## v0.1.72 — 2026-12-07
+
+- Add Designer as the twelfth algorithmic type, alphabetically between Cloud and Granular. Independent eight-path feedback delay network, eight early taps, six output allpasses, continuously variable relative geometry and contractive interpolation of orthogonal feedback coupling. All fourteen common controls; no fixed SPACE profiles.
+- GEOM (default 50%) and COUPLE (default 65%) occupy the contextual SHIFT/SHIM column, without moving other controls. Both saved, automatable, MIDI-learnable and sequencer targets 43–44. Existing 32 steps and 16 slots unchanged. Strict schema 50; no migration.
+- Designer processing is limited to the active or outgoing engine. All delay buffers are allocated during prepare. Existing eleven engine DSP files unchanged. Four-rate C++17 warning-as-error tests: 64 endpoint comparisons, 256 extreme/automation runs, switching and sustained-input stress at all four rates, two measured response-worker renders and 80 matching baseline output hashes across 7,602,000 sample values. Windows JUCE build, actual GUI, listening and CPU remain unverified.
+
+## v0.1.71 — 2026-12-07
+
+- Expand Granular G SIZE to 0.15–2.5× and SCAT to 0–3×, with stronger pickup and playback variation and controllable reverse-grain probability. Preallocate longer grain history.
+- Slightly widen Spring TENS to ±22% travel. Strengthen DISP through both allpass coefficients and dispersive delay length (0.5–3×), with smoothed movement and feedback recalibration.
+- Retain the previous neutral 50% sound, all parameter IDs and schema 49, GUI, sequencer and all other algorithms. Four-rate standalone tests: 80 matching neutral hashes, 64 endpoint comparisons, 1,024 extreme/automation runs, four response-worker measurements and 32 eight-second stress runs. Windows build, listening, GUI and CPU remain unverified.
+
+## v0.1.70 — 2026-12-07
+
+- Add Granular G SIZE and SCAT, Spring TENS and DISP. All four relative to the chosen SPACE with neutral 50% defaults. Smooth grain settings, latch at grain restarts; smooth spring travel and dispersion with feedback decay recalibration. Reuse SHIFT/SHIM column contextually without moving other controls. Preserve other algorithms and Resonator Strings.
+- Add saved, automatable, MIDI-learnable parameters and sequencer targets 39–42; retain 32 steps and 16 slots, existing target order, measured response worker and full-name information strip. Strict schema 49.
+- C++17 warning-as-error tests at 44.1/48/96/192 kHz: 64 endpoint comparisons, 1,024 extreme/automation runs, 80 matching neutral hashes across 7,602,000 sample values, four 48 kHz response worker renders. No new sanitizer run. Windows build, host listening, GUI and CPU remain unverified.
+
+## v0.1.69 — 2026-12-07
+
+- Strengthen Resonator Strings with a four-line recirculating body tail, reduced upper-band losses and wider pickup. TIME and band time settings control the body decay, including for off-resonance input. Preserve the other profiles and engines.
+- Freeze active snowflake uses an approximate icy-blue Afterglow-style palette; retain unlit icon and all gesture/audio behaviour. No state schema change.
+- Standalone four-rate tests: 1,024 representative extreme settings and profile switching; 48 Strings note-burst settings (four pitches, three TIME values, four sample rates); matching output hashes for the ten other engines and three other Resonator profiles; four response-worker profiles at 48 kHz. No new sanitizer run. Windows compilation, host listening, GUI and CPU unverified.
+
+## v0.1.68 — 2026-12-07
+
+- Add Resonator with sixteen independent tuned modes, four SPACE profiles, fourteen common controls, smooth space changes and measured decay integration. Strict state schema 48.
+- Redraw Freeze as a six-arm branched snowflake vector, retaining its button, theme colours, M/T mode and DSP.
+- Four-rate standalone tests: 1,024 representative extreme settings, 160 core endpoint comparisons, 1,520,400 matching baseline sample values by output hashes, four response worker profiles at 48 kHz. Windows compilation, GUI, listening and CPU remain unverified.
+
+## v0.1.67 — 2026-12-07
+
+- Add saved Freeze Momentary/Toggle gesture mode with M/T caption and 10 px green LED. Default Momentary; retain direct host/MIDI control of Freeze. Cancel held mouse gesture on release, hide, disable, mode changes or editor shutdown. Narrow the preset-name field to fit the mode indicator; all other header positions retained. Strict schema 47. Audio capture DSP unchanged.
+- Extracted gesture-class tests with mocked JUCE button events passed press/release, toggle, drag, mode changes, hide/disable, lost mouse release and shutdown. Repeated existing Freeze DSP tests at 44.1/48/96/192 kHz (3,040,800 exact disabled sample values). Static layout/source checks passed; Windows JUCE compilation, host interaction and visual appearance unverified.
+
+## v0.1.66 — 2026-12-07
+
+- Add shared Freeze switch with a theme-aware snowflake button on both engine pages, host automation and MIDI Learn. Default off; strict schema 46.
+- Capture a one-second stereo wet window with 80 ms loop overlap and 50 ms transition. Hold indefinitely without feedback buildup or kernel rebuild. Existing engines continue live; shared Shape and ducking remain downstream. Captured audio is not stored in presets/sessions; only the switch is saved. Static graphs and export unchanged.
+- Standalone C++17 warning-as-error tests at 44.1/48/96/192 kHz: 3,040,800 exact disabled sample comparisons, repeated loop equality, bounded output, silent arming, fast switching, no-allocation guard, Shape/ducking integration. Windows build, host tail reporting, listening, GUI and CPU unverified.
+
+## v0.1.65 — 2026-12-07
+
+- Rearrange the shared ducking panel: AMOUNT | ATTACK above THRESH | RELEASE. Swap visual positions only; parameter IDs, DSP, state schema 45, help, sequencer targets and meter remain unchanged.
+- Static layout, exact source-diff and ZIP checks; Windows compilation and actual host appearance remain unverified.
 
 ## v0.1.64 — 2026-12-07
 

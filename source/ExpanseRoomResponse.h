@@ -37,7 +37,21 @@ struct Response
     ShimmerSpace shimmerSpace = ShimmerSpace::classic;
     CloudSpace cloudSpace = CloudSpace::classic;
     GranularSpace granularSpace = GranularSpace::classic;
+    ResonatorSpace resonatorSpace = ResonatorSpace::harmonic;
 };
+
+// Keep inactive contextual controls out of the graph's change detection.
+inline void canonicaliseResponseSettings(AlgorithmicSettings& settings, Type type) noexcept
+{
+    for (std::size_t i = 14; i < settings.size(); ++i)
+    {
+        const bool used = (i < 16 && type == Type::shimmer)
+            || (i >= 16 && i < 18 && type == Type::granular)
+            || (i >= 18 && i < 20 && type == Type::spring)
+            || (i >= 20 && type == Type::designer);
+        if (!used) settings[i] = parameters[i].initial;
+    }
+}
 
 // Editor-owned worker: one independent algorithmic engine, latest pending request.
 // Preview renders finish even if a newer preview arrives, preventing starvation
@@ -51,12 +65,18 @@ public:
         { std::lock_guard<std::mutex> lock(mutex); stopping.store(true); }
         wake.notify_one(); worker.join();
     }
-    void request(const AlgorithmicSettings& settings, int sampleRate, bool preview = false, Type type = Type::room, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShapeSettings shapeSettings = {}, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic)
+    void request(const AlgorithmicSettings& settings, int sampleRate, bool preview = false, Type type = Type::room, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShapeSettings shapeSettings = {}, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic, ResonatorSpace resonatorSpace = ResonatorSpace::harmonic)
     {
         { std::lock_guard<std::mutex> lock(mutex);
-          pendingSettings = settings; pendingRate = sampleRate; pendingPreview = preview; pendingType = type; pendingSpace = space; pendingHallSpace = hallSpace; pendingChamberSpace = chamberSpace; pendingPlateSpace = plateSpace; pendingAmbienceSpace = ambienceSpace; pendingVintageSpace = vintageSpace; pendingSpringSpace = springSpace; pendingShimmerSpace = shimmerSpace; pendingCloudSpace = cloudSpace; pendingGranularSpace = granularSpace; pendingShape = shapeSettings;
+          pendingSettings = settings; pendingRate = sampleRate; pendingPreview = preview; pendingType = type; pendingSpace = space; pendingHallSpace = hallSpace; pendingChamberSpace = chamberSpace; pendingPlateSpace = plateSpace; pendingAmbienceSpace = ambienceSpace; pendingVintageSpace = vintageSpace; pendingSpringSpace = springSpace; pendingShimmerSpace = shimmerSpace; pendingCloudSpace = cloudSpace; pendingGranularSpace = granularSpace; pendingResonatorSpace = resonatorSpace; pendingShape = shapeSettings;
           generation.fetch_add(1); pending = true; }
         wake.notify_one();
+    }
+    void cancel()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        cancellation.fetch_add(1, std::memory_order_relaxed);
+        pending = ready = false;
     }
     bool take(Response& response)
     {
@@ -71,17 +91,17 @@ private:
         WetShape wetShape;
         for (;;)
         {
-            AlgorithmicSettings settings; int rate; bool preview; Type type; RoomSpace space; HallSpace hallSpace; ChamberSpace chamberSpace; PlateSpace plateSpace; AmbienceSpace ambienceSpace; VintageSpace vintageSpace; SpringSpace springSpace; ShimmerSpace shimmerSpace; CloudSpace cloudSpace; GranularSpace granularSpace; ShapeSettings shapeSettings; std::uint64_t ticket;
+            AlgorithmicSettings settings; int rate; bool preview; Type type; RoomSpace space; HallSpace hallSpace; ChamberSpace chamberSpace; PlateSpace plateSpace; AmbienceSpace ambienceSpace; VintageSpace vintageSpace; SpringSpace springSpace; ShimmerSpace shimmerSpace; CloudSpace cloudSpace; GranularSpace granularSpace; ResonatorSpace resonatorSpace; ShapeSettings shapeSettings; std::uint64_t ticket, cancelTicket;
             { std::unique_lock<std::mutex> lock(mutex);
               wake.wait(lock, [this] { return pending || stopping.load(); });
               if (stopping.load()) return;
-              settings = pendingSettings; rate = pendingRate; preview = pendingPreview; type = pendingType; space = pendingSpace; hallSpace = pendingHallSpace; chamberSpace = pendingChamberSpace; plateSpace = pendingPlateSpace; ambienceSpace = pendingAmbienceSpace; vintageSpace = pendingVintageSpace; springSpace = pendingSpringSpace; shimmerSpace = pendingShimmerSpace; cloudSpace = pendingCloudSpace; granularSpace = pendingGranularSpace; shapeSettings = pendingShape;
-              ticket = generation.load(); pending = false; }
-            if (rate != preparedRate) { engine.prepare(rate, settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace); preparedRate = rate; }
-            else { engine.sleep(); engine.setSettings(settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace); }
+              settings = pendingSettings; rate = pendingRate; preview = pendingPreview; type = pendingType; space = pendingSpace; hallSpace = pendingHallSpace; chamberSpace = pendingChamberSpace; plateSpace = pendingPlateSpace; ambienceSpace = pendingAmbienceSpace; vintageSpace = pendingVintageSpace; springSpace = pendingSpringSpace; shimmerSpace = pendingShimmerSpace; cloudSpace = pendingCloudSpace; granularSpace = pendingGranularSpace; resonatorSpace = pendingResonatorSpace; shapeSettings = pendingShape;
+              ticket = generation.load(); cancelTicket = cancellation.load(); pending = false; }
+            if (rate != preparedRate) { engine.prepare(rate, settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace, resonatorSpace); preparedRate = rate; }
+            else { engine.sleep(); engine.setSettings(settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace, resonatorSpace); }
             wetShape.prepare(rate, shapeSettings);
             Response measured;
-            measured.preview = preview; measured.type = type; measured.space = space; measured.hallSpace = hallSpace; measured.chamberSpace = chamberSpace; measured.plateSpace = plateSpace; measured.ambienceSpace = ambienceSpace; measured.vintageSpace = vintageSpace; measured.springSpace = springSpace; measured.shimmerSpace = shimmerSpace; measured.cloudSpace = cloudSpace; measured.granularSpace = granularSpace;
+            measured.preview = preview; measured.type = type; measured.space = space; measured.hallSpace = hallSpace; measured.chamberSpace = chamberSpace; measured.plateSpace = plateSpace; measured.ambienceSpace = ambienceSpace; measured.vintageSpace = vintageSpace; measured.springSpace = springSpace; measured.shimmerSpace = shimmerSpace; measured.cloudSpace = cloudSpace; measured.granularSpace = granularSpace; measured.resonatorSpace = resonatorSpace;
             // Allow the extended band target to decay before reverse integration.
             const float baseTime = settings[0];
             const float spaceHighRatio = type == Type::plate ? plateProfiles[static_cast<std::size_t>(std::clamp(static_cast<int>(plateSpace), 0, plateSpaceCount - 1))].highRatio
@@ -94,7 +114,7 @@ private:
                 : 1.0f;
             const float renderTime = std::min(30.0f, baseTime * std::max({1.0f, settings[12] * 0.01f, settings[13] * 0.01f * spaceHighRatio}));
             measured.seconds = std::min(Response::maximumSeconds,
-                std::max(0.20f, settings[2] * 0.001f + renderTime * 1.15f + (type == Type::granular ? 1.20f : (type == Type::cloud || type == Type::hall || type == Type::vintage || type == Type::spring || type == Type::shimmer) ? 0.50f : type == Type::chamber ? 0.20f : type == Type::plate ? 0.50f : type == Type::ambience ? 0.50f : 0.12f)));
+                std::max(0.20f, settings[2] * 0.001f + renderTime * 1.15f + (type == Type::granular ? 1.20f : (type == Type::designer || type == Type::cloud || type == Type::hall || type == Type::vintage || type == Type::spring || type == Type::shimmer) ? 0.50f : type == Type::chamber ? 0.20f : type == Type::plate ? 0.50f : type == Type::ambience ? 0.50f : 0.12f)));
             if (usesShapeRelease(shapeSettings.mode))
                 measured.seconds = std::min(Response::maximumSeconds, std::max(measured.seconds, shapeSettings.seconds() + shapeSettings.release() + 0.10f));
             const auto total = static_cast<std::size_t>(std::ceil(measured.seconds * rate));
@@ -108,6 +128,7 @@ private:
             for (std::size_t i = 0; i < total; ++i)
             {
                 if ((i & 1023u) == 0 && (stopping.load(std::memory_order_relaxed)
+                    || cancellation.load(std::memory_order_relaxed) != cancelTicket
                     || (!preview && generation.load(std::memory_order_relaxed) != ticket)))
                 { cancelled = true; break; }
                 while (bin + 1 < Response::bins && i >= boundaries[bin + 1]) ++bin;
@@ -127,13 +148,13 @@ private:
                 measured.db[i] = static_cast<float>(std::clamp(10.0 * std::log10(
                     std::max(1.0e-30, energy[i]) / reference), -60.0, 0.0));
             { std::lock_guard<std::mutex> lock(mutex);
-              if (!stopping.load() && (preview || generation.load() == ticket))
+              if (!stopping.load() && cancellation.load() == cancelTicket && (preview || generation.load() == ticket))
               { result = measured; ready = true; } }
         }
     }
     std::mutex mutex;
     std::condition_variable wake;
-    std::atomic<std::uint64_t> generation { 0 };
+    std::atomic<std::uint64_t> generation { 0 }, cancellation { 0 };
     std::atomic<bool> stopping { false };
     AlgorithmicSettings pendingSettings {};
     int pendingRate = 44100, preparedRate = 0;
@@ -149,6 +170,7 @@ private:
     ShimmerSpace pendingShimmerSpace = ShimmerSpace::classic;
     CloudSpace pendingCloudSpace = CloudSpace::classic;
     GranularSpace pendingGranularSpace = GranularSpace::classic;
+    ResonatorSpace pendingResonatorSpace = ResonatorSpace::harmonic;
     ShapeSettings pendingShape {};
     Response result;
     std::thread worker;

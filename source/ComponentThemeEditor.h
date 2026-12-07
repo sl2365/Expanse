@@ -92,17 +92,19 @@ public:
           picker(juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace)
     {
         look.update(palette); setLookAndFeel(&look);
-        addAndMakeVisible(roleList); addAndMakeVisible(picker);
+        addAndMakeVisible(scaledControls);
+        scaledControls.setInterceptsMouseClicks(false,true);
+        scaledControls.addAndMakeVisible(roleList); scaledControls.addAndMakeVisible(picker);
         roleList.setModel(this); roleList.setRowHeight(26); roleList.setMultipleSelectionEnabled(false);
         roleList.updateContent(); roleList.selectRow(0);
-        for(auto* b:{&resetOne,&resetAll,&saveDefault,&load,&save,&saveAs,&close}) addAndMakeVisible(*b);
+        for(auto* b:{&resetOne,&resetAll,&saveDefault,&load,&save,&saveAs,&close}) scaledControls.addAndMakeVisible(*b);
         picker.addChangeListener(this);
         resetOne.onClick=[this] { palette[selected()]=roles[selected()].factory; changedPalette(); };
         resetAll.onClick=[this] { palette=factoryPalette(); changedPalette(); };
         saveDefault.onClick=[this] { report(writeTheme(settingsDirectory.getChildFile("Theme.xml"),palette)?"Default colours saved for new instances.":"Unable to save default colours."); };
-        load.onClick=[this] { chooseFile(false); }; save.onClick=[this] { saveFile(false); }; saveAs.onClick=[this] { saveFile(true); };
+        load.onClick=[this] { showThemeMenu(); }; save.onClick=[this] { saveFile(false); }; saveAs.onClick=[this] { saveFile(true); };
         close.onClick=[this] { show(false); };
-        setMouseClickGrabsKeyboardFocus(false); setSize(590,420); setVisible(false);
+        setMouseClickGrabsKeyboardFocus(false); setSize(designWidth,designHeight); setVisible(false);
     }
     ~ComponentThemeEditor() override
     {
@@ -117,13 +119,23 @@ public:
         if(closing) return;
         if(visible && !isVisible())
         {
-            setSize(590,420);
+            setSize(juce::roundToInt(designWidth*zoomScale),juce::roundToInt(designHeight*zoomScale));
             setTopLeftPosition(anchor.getScreenBounds().getCentre()-juce::Point<int>(getWidth()/2,getHeight()/2));
             addToDesktop(juce::ComponentPeer::windowHasDropShadow | juce::ComponentPeer::windowIsTemporary);
             refresh(); setVisible(true); updateStacking(); toFront(true);
         }
-        else if(!visible) { setVisible(false); setAlwaysOnTop(false); removeFromDesktop(); }
+        else if(!visible) { if(themeMenuOpen) juce::PopupMenu::dismissAllActiveMenus(); setVisible(false); setAlwaysOnTop(false); removeFromDesktop(); }
         if(onVisibility) onVisibility(visible);
+    }
+    void setZoomScale(float scale)
+    {
+        scale=juce::jlimit(.75f,3.f,scale);
+        if(std::abs(scale-zoomScale)<.0001f) return;
+        const auto centre=getBounds().getCentre();
+        zoomScale=scale;
+        setSize(juce::roundToInt(designWidth*zoomScale),juce::roundToInt(designHeight*zoomScale));
+        if(isVisible()) setTopLeftPosition(centre-juce::Point<int>(getWidth()/2,getHeight()/2));
+        resized(); repaint();
     }
     void setExternalDialogActive(bool activeDialog)
     {
@@ -142,7 +154,8 @@ public:
     }
     void paint(juce::Graphics& g) override
     {
-        panelAt(g,getLocalBounds(),palette,panel,6.f);
+        g.addTransform(juce::AffineTransform::scale(zoomScale));
+        panelAt(g,{0,0,designWidth,designHeight},palette,panel,6.f);
         textAt(g,"THEME EDITOR",{12,4,220,25},colour(palette,value),13,true,juce::Justification::centredLeft);
         textAt(g,"COMPONENTS",{12,34,224,15},colour(palette,text),10,true,juce::Justification::centredLeft);
         panelAt(g,{246,30,340,386},palette,panel,4.f);
@@ -150,15 +163,18 @@ public:
     }
     void resized() override
     {
+        scaledControls.setTransform(juce::AffineTransform());
+        scaledControls.setBounds(0,0,designWidth,designHeight);
+        scaledControls.setTransform(juce::AffineTransform::scale(zoomScale));
         roleList.setBounds(12,51,224,357); picker.setBounds(254,74,324,264);
         resetOne.setBounds(258,348,100,27); resetAll.setBounds(364,348,86,27); saveDefault.setBounds(456,348,118,27);
         load.setBounds(258,381,74,27); save.setBounds(338,381,74,27); saveAs.setBounds(418,381,76,27); close.setBounds(500,381,74,27);
     }
 private:
-    void mouseMove(const juce::MouseEvent& e) override { setMouseCursor(e.getPosition().y<30?juce::MouseCursor::DraggingHandCursor:juce::MouseCursor::NormalCursor); }
+    void mouseMove(const juce::MouseEvent& e) override { setMouseCursor(static_cast<float>(e.getPosition().y)<30.f*zoomScale?juce::MouseCursor::DraggingHandCursor:juce::MouseCursor::NormalCursor); }
     void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
     void mouseExit(const juce::MouseEvent&) override { if(!moving) setMouseCursor(juce::MouseCursor::NormalCursor); }
-    void mouseDown(const juce::MouseEvent& e) override { moving=e.mods.isLeftButtonDown() && e.getPosition().y<30; if(moving) { dragOffset=e.getPosition(); toFront(false); } }
+    void mouseDown(const juce::MouseEvent& e) override { moving=e.mods.isLeftButtonDown() && static_cast<float>(e.getPosition().y)<30.f*zoomScale; if(moving) { dragOffset=e.getPosition(); toFront(false); } }
     void mouseDrag(const juce::MouseEvent& e) override { if(moving) setTopLeftPosition(e.getScreenPosition()-dragOffset); }
     void mouseUp(const juce::MouseEvent& e) override { moving=false; mouseMove(e); }
     int getNumRows() override { return static_cast<int>(count); }
@@ -195,7 +211,7 @@ private:
     void updateStacking()
     {
         if(closing || !isVisible()) return;
-        const bool keepAbove=!chooser && !overwriteWindow && !externalDialogActive;
+        const bool keepAbove=!chooser && !overwriteWindow && !externalDialogActive && !themeMenuOpen;
         setAlwaysOnTop(keepAbove); if(keepAbove) toFront(false);
     }
     void loadFile(const juce::File& file)
@@ -209,15 +225,17 @@ private:
         if(writeTheme(file,palette)) { themeFile=file; report("Saved "+file.getFileName()); }
         else report("Unable to save file.");
     }
-    void confirmSave(juce::File file)
+    void confirmSave(juce::File file, bool confirmEvenIfMissing=false)
     {
         if(closing || overwriteWindow || file==juce::File{}) return;
         file=file.withFileExtension(".xml");
-        if(!file.exists()) { commitFile(file); return; }
-        if(!file.existsAsFile()) { report("The destination is not a file."); return; }
-        overwriteWindow=std::make_unique<juce::AlertWindow>("Overwrite Theme?","Replace the existing file '"+file.getFileName()+"'?",juce::AlertWindow::WarningIcon,this);
+        if(!file.exists() && !confirmEvenIfMissing) { commitFile(file); return; }
+        if(file.exists() && !file.existsAsFile()) { report("The destination is not a file."); return; }
+        const bool replacing=file.existsAsFile();
+        overwriteWindow=std::make_unique<juce::AlertWindow>(replacing?"Overwrite Theme?":"Save Theme?",
+            (replacing?juce::String("Replace the existing file '"):juce::String("Save the current theme as '"))+file.getFileName()+"'?",juce::AlertWindow::WarningIcon,this);
         overwriteWindow->setLookAndFeel(&look);
-        overwriteWindow->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey,0,0)); overwriteWindow->addButton("Overwrite",1);
+        overwriteWindow->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey,0,0)); overwriteWindow->addButton(replacing?"Overwrite":"Save",1);
         updateStacking();
         juce::Component::SafePointer<ComponentThemeEditor> safe(this);
         overwriteWindow->enterModalState(true,juce::ModalCallbackFunction::create([safe,file](int result) mutable
@@ -228,38 +246,94 @@ private:
             safe->updateStacking();
         }),false);
     }
-    void chooseFile(bool writing)
+    // A fresh, sorted tree on every opening; folders with no XML files are omitted.
+    // Skip symbolic links to avoid recursive directory cycles.
+    static void appendThemes(juce::PopupMenu& menu, const juce::File& folder,
+                             juce::Array<juce::File>& files, const juce::File& selectedFile)
     {
-        if(closing || chooser || overwriteWindow || externalDialogActive) return;
+        juce::Array<juce::File> directories, documents;
+        folder.findChildFiles(directories,juce::File::findDirectories,false);
+        folder.findChildFiles(documents,juce::File::findFiles,false);
+        struct ByName
+        {
+            int compareElements(const juce::File& lhs,const juce::File& rhs) const
+            { return lhs.getFileName().compareIgnoreCase(rhs.getFileName()); }
+        } byName;
+        directories.sort(byName); documents.sort(byName);
+        for(const auto& directory:directories)
+        {
+            if(directory.isSymbolicLink()) continue;
+            juce::PopupMenu submenu;
+            const auto before=files.size();
+            appendThemes(submenu,directory,files,selectedFile);
+            if(files.size()>before) menu.addSubMenu(directory.getFileName(),submenu);
+        }
+        for(const auto& file:documents)
+        {
+            if(!file.hasFileExtension("xml")) continue;
+            files.add(file);
+            menu.addItem(files.size(),file.getFileNameWithoutExtension(),true,file==selectedFile);
+        }
+    }
+    void showThemeMenu()
+    {
+        if(closing || chooser || overwriteWindow || externalDialogActive || themeMenuOpen) return;
+        const auto folder=settingsDirectory.getParentDirectory().getChildFile("Themes");
+        if(folder.createDirectory().failed()) { report("Unable to open the Themes folder."); return; }
+        juce::Array<juce::File> files;
+        juce::PopupMenu menu; menu.setLookAndFeel(&look);
+        appendThemes(menu,folder,files,themeFile);
+        if(files.isEmpty()) menu.addItem(1,"No XML themes found",false);
+        themeMenuOpen=true; updateStacking();
+        juce::Component::SafePointer<ComponentThemeEditor> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&load)
+            .withTargetScreenArea(load.getScreenBounds()).withMinimumWidth(120),
+            [safe,files](int result) mutable
+            {
+                if(safe==nullptr || safe->closing) return;
+                safe->themeMenuOpen=false;
+                if(safe->isVisible() && result>0 && result<=files.size()) safe->loadFile(files[result-1]);
+                safe->updateStacking();
+            });
+    }
+    void chooseSaveFile()
+    {
+        if(closing || chooser || overwriteWindow || externalDialogActive || themeMenuOpen) return;
         auto folder=settingsDirectory.getParentDirectory().getChildFile("Themes");
-        if(folder.createDirectory().failed()) folder=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
-        if(themeFile!=juce::File{}) folder=themeFile.getParentDirectory();
-        auto initial=folder;
-        if(writing) initial=folder.getChildFile(themeFile!=juce::File{}?themeFile.getFileNameWithoutExtension()+".xml":"Theme.xml");
-        chooser=std::make_unique<juce::FileChooser>(writing?"Save Theme":"Load Theme",initial,"*.xml");
+        if(folder.createDirectory().failed()) { report("Unable to create the Themes folder."); return; }
+        if(themeFile!=juce::File{} && themeFile.getParentDirectory().isDirectory()) folder=themeFile.getParentDirectory();
+        const auto initial=folder.getChildFile(themeFile!=juce::File{}?themeFile.getFileNameWithoutExtension()+".xml":"Theme.xml");
+        chooser=std::make_unique<juce::FileChooser>("Save Theme",initial,"*.xml");
         updateStacking(); juce::Component::SafePointer<ComponentThemeEditor> safe(this);
-        chooser->launchAsync((writing?juce::FileBrowserComponent::saveMode:juce::FileBrowserComponent::openMode)|juce::FileBrowserComponent::canSelectFiles,
-            [safe,writing](const juce::FileChooser& fc) mutable
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,
+            [safe](const juce::FileChooser& fc) mutable
             {
                 const auto file=fc.getResult();
-                juce::MessageManager::callAsync([safe,writing,file]() mutable
+                juce::MessageManager::callAsync([safe,file]() mutable
                 {
                     if(safe==nullptr || safe->closing) return;
                     safe->chooser.reset();
-                    if(file!=juce::File{}) { if(writing) safe->confirmSave(file); else safe->loadFile(file); }
+                    if(file!=juce::File{}) safe->confirmSave(file);
                     safe->updateStacking();
                 });
             });
     }
     void saveFile(bool saveAsFile)
-    { if(closing || chooser || overwriteWindow || externalDialogActive) return; if(saveAsFile || themeFile==juce::File{}) chooseFile(true); else confirmSave(themeFile); }
+    {
+        if(closing || chooser || overwriteWindow || externalDialogActive || themeMenuOpen) return;
+        if(saveAsFile || themeFile==juce::File{}) chooseSaveFile();
+        else confirmSave(themeFile,true);
+    }
     juce::Component& anchor; Palette& palette; juce::File& themeFile; juce::File settingsDirectory;
     std::function<void()> onChanged; std::function<void(const juce::String&)> onStatus; std::function<void(bool)> onVisibility;
+    static constexpr int designWidth=590,designHeight=420;
+    float zoomScale=1.f;
     ThemeLook look;
+    juce::Component scaledControls;
     juce::ListBox roleList; ThemeColourSelector picker;
     std::optional<std::uint32_t> copiedColour;
     juce::TextButton resetOne{"Reset colour"},resetAll{"Reset all"},saveDefault{"Set as Default"},load{"Load"},save{"Save"},saveAs{"Save As"},close{"Close"};
     std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::AlertWindow> overwriteWindow;
-    bool moving=false,closing=false,externalDialogActive=false; juce::Point<int> dragOffset;
+    bool moving=false,closing=false,externalDialogActive=false,themeMenuOpen=false; juce::Point<int> dragOffset;
 };
 }

@@ -523,6 +523,7 @@ juce::Result ExpanseAudioProcessor::loadPresetFromFile(
     restoringColour.store(true);
     setSavedParameterState(restored);
     parameters.replaceState(restored);
+    freezeResetRequested.store(true, std::memory_order_release);
     requestImpulseFromState();
     const bool nowMatches = matchesDefaultColour();
     colourMatches.store(nowMatches);
@@ -797,6 +798,11 @@ ExpanseAudioProcessor::createParameterLayout()
     layout.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID(expansefx::reverb::granularSpaceParameterId, 1), "Granular Space",
         granularSpaces, static_cast<int>(expansefx::reverb::GranularSpace::classic)));
+    juce::StringArray resonatorSpaces;
+    for (const auto* name : expansefx::reverb::resonatorSpaceNames) resonatorSpaces.add(name);
+    layout.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID(expansefx::reverb::resonatorSpaceParameterId, 1), "Resonator Space",
+        resonatorSpaces, static_cast<int>(expansefx::reverb::ResonatorSpace::harmonic)));
 
     layout.push_back(std::make_unique<APC>(
         juce::ParameterID(expansefx::reverb::engineParameterId, 1), "Reverb Engine",
@@ -832,6 +838,8 @@ ExpanseAudioProcessor::createParameterLayout()
             .withValueFromStringFunction([](const juce::String& text) { return text.getFloatValue(); });
         layout.push_back(std::make_unique<APF>(juce::ParameterID(spec.id, 1), spec.name, range, spec.initial, attributes));
     }
+    layout.push_back(std::make_unique<APB>(juce::ParameterID(freezeId, 1), "Freeze", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID(freezeModeId, 1), "Freeze Toggle Mode", false));
     return { layout.begin(), layout.end() };
 }
 
@@ -856,8 +864,10 @@ void ExpanseAudioProcessor::bindParameterPointers()
     raw.shimmerSpace = bind(expansefx::reverb::shimmerSpaceParameterId);
     raw.cloudSpace = bind(expansefx::reverb::cloudSpaceParameterId);
     raw.granularSpace = bind(expansefx::reverb::granularSpaceParameterId);
+    raw.resonatorSpace = bind(expansefx::reverb::resonatorSpaceParameterId);
     raw.reverbEngine = bind(expansefx::reverb::engineParameterId);
     raw.hybridBalance = bind("hybridBalance");
+    raw.wetFreeze = bind(expansefx::reverb::freezeId);
     raw.wetShape = bind(expansefx::reverb::shapeModeId);
     raw.wetShapeTime = bind(expansefx::reverb::shapeTimeId);
     raw.wetShapeRelease = bind(expansefx::reverb::shapeReleaseId);
@@ -926,35 +936,22 @@ bool ExpanseAudioProcessor::isSequencerTargetAssigned(int targetChoice) const no
     return false;
 }
 
-float ExpanseAudioProcessor::sequencerTargetDepth(int targetChoice) const noexcept
-{
-    if (targetChoice <= 0)
-        return 1.0f;
-    for (size_t slot = 0; slot < raw.sequencerTargets.size(); ++slot)
-        if (load(raw.sequencerTargetEnabled[slot]) >= 0.5f
-            && static_cast<int>(std::lround(load(raw.sequencerTargets[slot])))
-                   == targetChoice)
-            return juce::jlimit(
-                0.0f, 1.0f, load(raw.sequencerTargetDepth[slot]));
-    return 1.0f;
-}
-
 float ExpanseAudioProcessor::sequencerModulatedValue(
     int targetChoice, float baseValue, float canonicalSequenceValue,
     bool bipolar, bool unipolarNegative,
-    juce::RangedAudioParameter* valueParameter) const noexcept
+    const expansefx::sequencer::TargetDepths& targetDepths) const noexcept
 {
-    if (! isSequencerTargetAssigned(targetChoice)
-        || targetChoice > static_cast<int>(sequencerTargetParameters.size()))
+    if (targetChoice <= 0 || targetChoice > static_cast<int>(targetDepths.size()))
         return baseValue;
-    auto* parameter = valueParameter != nullptr
-        ? valueParameter
-        : sequencerTargetParameters[static_cast<size_t>(targetChoice - 1)];
+    const auto index = static_cast<std::size_t>(targetChoice - 1);
+    const float depth = targetDepths[index];
+    if (depth < 0.0f) return baseValue;
+    auto* parameter = sequencerTargetParameters[index];
     if (parameter == nullptr)
         return baseValue;
 
     canonicalSequenceValue = expansefx::sequencer::applyTargetDepth(
-        canonicalSequenceValue, bipolar, sequencerTargetDepth(targetChoice));
+        canonicalSequenceValue, bipolar, depth);
     const float baseNormalised = juce::jlimit(
         0.0f, 1.0f, parameter->convertTo0to1(baseValue));
     float modulatedNormalised = baseNormalised;
@@ -1062,6 +1059,11 @@ expansefx::reverb::GranularSpace ExpanseAudioProcessor::getGranularSpace() const
     return static_cast<expansefx::reverb::GranularSpace>(juce::jlimit(0, expansefx::reverb::granularSpaceCount - 1, juce::roundToInt(load(raw.granularSpace))));
 }
 
+expansefx::reverb::ResonatorSpace ExpanseAudioProcessor::getResonatorSpace() const noexcept
+{
+    return static_cast<expansefx::reverb::ResonatorSpace>(juce::jlimit(0, expansefx::reverb::resonatorSpaceCount - 1, juce::roundToInt(load(raw.resonatorSpace))));
+}
+
 expansefx::reverb::ShapeSettings ExpanseAudioProcessor::getWetShapeSettings() const noexcept
 {
     using namespace expansefx::reverb;
@@ -1109,9 +1111,11 @@ void ExpanseAudioProcessor::requestImpulseFromState()
 void ExpanseAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = juce::jmax(1.0, sampleRate);
+    gateSmoothing = 1.0f - std::exp(-1.0f / static_cast<float>(0.002 * currentSampleRate));
     responseRate.store(juce::roundToInt(currentSampleRate), std::memory_order_relaxed);
-    reverb.prepare(currentSampleRate, getRoomSettings(), getReverbType(), getRoomSpace(), getHallSpace(), getChamberSpace(), getPlateSpace(), getAmbienceSpace(), getVintageSpace(), getSpringSpace(), getShimmerSpace(), getCloudSpace(), getGranularSpace());
+    reverb.prepare(currentSampleRate, getRoomSettings(), getReverbType(), getRoomSpace(), getHallSpace(), getChamberSpace(), getPlateSpace(), getAmbienceSpace(), getVintageSpace(), getSpringSpace(), getShimmerSpace(), getCloudSpace(), getGranularSpace(), getResonatorSpace());
     wetShape.prepare(currentSampleRate, getWetShapeSettings());
+    wetFreeze.prepare(currentSampleRate);
     expansefx::reverb::DuckSettings initialDuck {};
     for (std::size_t i = 0; i < initialDuck.size(); ++i) initialDuck[i] = load(raw.duck[i]);
     wetDucking.prepare(currentSampleRate, initialDuck);
@@ -1144,6 +1148,7 @@ void ExpanseAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
 
 void ExpanseAudioProcessor::releaseResources()
 {
+    wetFreeze.reset();
     wetDucking.reset();
     duckingReduction.store(0.0f, std::memory_order_relaxed);
     activeSequencerStep.store(-1, std::memory_order_relaxed);
@@ -1163,6 +1168,7 @@ void ExpanseAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffe
     captureMidiCC(midi);
     reverb.sleep();
     wetShape.reset();
+    wetFreeze.reset();
     wetDucking.reset();
     duckingReduction.store(0.0f, std::memory_order_relaxed);
     if (convolutionAwake && convolution.current() != nullptr) convolution.current()->dsp.reset();
@@ -1188,6 +1194,14 @@ void ExpanseAudioProcessor::processBlock(
     for (std::size_t i = 0; i < expansefx::reverb::liveIrTargetIndices.size(); ++i)
         sequencerAnimatedNormalised[static_cast<std::size_t>(expansefx::sequencer::irLiveFirstTargetChoice - 1) + i].store(-1.0f, std::memory_order_relaxed);
     const bool sequenceEnabled = load(raw.sequencerEnabled) >= 0.5f;
+    expansefx::sequencer::TargetDepths targetDepths;
+    targetDepths.fill(-1.0f);
+    if (sequenceEnabled)
+        for (std::size_t slot = 0; slot < raw.sequencerTargets.size(); ++slot)
+            if (load(raw.sequencerTargetEnabled[slot]) >= 0.5f)
+                expansefx::sequencer::assignFirstTargetDepth(targetDepths,
+                    static_cast<int>(std::lround(load(raw.sequencerTargets[slot]))),
+                    load(raw.sequencerTargetDepth[slot]));
     const bool hostSync = load(raw.sequencerHostSync) >= 0.5f;
     const auto direction = static_cast<expansefx::sequencer::Direction>(
         juce::jlimit(0, 4, static_cast<int>(std::lround(
@@ -1240,13 +1254,13 @@ void ExpanseAudioProcessor::processBlock(
     const bool unipolarNegative = ! bipolar
         && load(raw.sequencerUnipolarNegative) >= 0.5f;
     const auto modulatedPrevious = [this, sequenceEnabled, bipolar,
-                                    unipolarNegative](
+                                    unipolarNegative, &targetDepths](
         int target, const std::atomic<float>* parameter)
     {
         const float base = load(parameter);
         return sequenceEnabled
             ? sequencerModulatedValue(target, base,
-                previousSequencerCanonical, bipolar, unipolarNegative)
+                previousSequencerCanonical, bipolar, unipolarNegative, targetDepths)
             : base;
     };
     const float peak = juce::jlimit(-1.0f, 1.0f, modulatedPrevious(
@@ -1312,13 +1326,13 @@ void ExpanseAudioProcessor::processBlock(
     activeSequencerStep.store(activeStep, std::memory_order_relaxed);
 
     const auto sequenced = [this, sequenceEnabled, canonical, bipolar,
-                            unipolarNegative](
+                            unipolarNegative, &targetDepths](
         int target, const std::atomic<float>* parameter)
     {
         const float base = load(parameter);
         return sequenceEnabled
             ? sequencerModulatedValue(target, base, canonical,
-                bipolar, unipolarNegative)
+                bipolar, unipolarNegative, targetDepths)
             : base;
     };
     mixValue.setTargetValue(juce::jlimit(
@@ -1342,8 +1356,7 @@ void ExpanseAudioProcessor::processBlock(
         raw.sequencerGateLongLength));
     const int gateMode = juce::jlimit(
         0, 3, juce::roundToInt(load(raw.sequencerGateMode)));
-    const float gateSmoothing = 1.0f - std::exp(
-        -1.0f / static_cast<float>(0.002 * currentSampleRate));
+    const bool gateActive = sequenceEnabled && gateMode != 3;
 
     // Fade through dry before changing engine or replacing an IR. A prepared
     // kernel is adopted only when its predecessor is no longer audible.
@@ -1373,6 +1386,10 @@ void ExpanseAudioProcessor::processBlock(
     hybridBalance.setTargetValue(juce::jlimit(0.0f, 1.0f, load(raw.hybridBalance) * 0.01f));
     const bool hybrid = activeEngine == 3;
     const bool runningWet = bypassValue.getTargetValue() < 1.0f || bypassValue.getCurrentValue() < 1.0f;
+    if (freezeResetRequested.exchange(false, std::memory_order_acq_rel)) wetFreeze.reset();
+    const bool freezeRequested = load(raw.wetFreeze) >= 0.5f;
+    const bool freezeAvailable = runningWet && activeEngine != 2;
+    if (!freezeAvailable) wetFreeze.reset();
     auto shapeSettings = getWetShapeSettings();
     shapeSettings.timeSeconds = juce::jlimit(expansefx::reverb::shapeTimeMin, expansefx::reverb::shapeTimeMax,
         sequenced(expansefx::sequencer::shapeTimeTargetChoice, raw.wetShapeTime));
@@ -1394,16 +1411,17 @@ void ExpanseAudioProcessor::processBlock(
     {
         expansefx::reverb::AlgorithmicSettings settings {};
         for (std::size_t i = 0; i < settings.size(); ++i)
-            settings[i] = sequenced(expansefx::sequencer::roomFirstTargetChoice + static_cast<int>(i), raw.room[i]);
-        reverb.setSettings(settings, getReverbType(), getRoomSpace(), getHallSpace(), getChamberSpace(), getPlateSpace(), getAmbienceSpace(), getVintageSpace(), getSpringSpace(), getShimmerSpace(), getCloudSpace(), getGranularSpace());
+            settings[i] = sequenced(expansefx::sequencer::algorithmicTargetChoice(i), raw.room[i]);
+        reverb.setSettings(settings, getReverbType(), getRoomSpace(), getHallSpace(), getChamberSpace(), getPlateSpace(), getAmbienceSpace(), getVintageSpace(), getSpringSpace(), getShimmerSpace(), getCloudSpace(), getGranularSpace(), getResonatorSpace());
     }
     else if (!reverb.isSleeping()) reverb.sleep();
     auto* left = buffer.getWritePointer(0);
     auto* right = activeChannels > 1 ? buffer.getWritePointer(1) : nullptr;
     const auto advanceGate = [&](int sample)
     {
+        if (!gateActive && sequencerGateGain == 1.0f) return 1.0f;
         float gateTarget = 1.0f;
-        if (sequenceEnabled && gateMode != 3)
+        if (gateActive)
         {
             const auto position = expansefx::sequencer::positionForPhase(
                 gatePhaseAtBlockStart + static_cast<double>(sample) * phaseIncrement,
@@ -1426,6 +1444,7 @@ void ExpanseAudioProcessor::processBlock(
     {
         const float dryL = left[sample];
         const float dryR = right != nullptr ? right[sample] : dryL;
+        if (freezeAvailable) wetFreeze.process(freezeRequested, wetL, wetR);
         if (bypass < 1.0f)
         {
             wetShape.apply(dryL, dryR, wetL, wetR);
@@ -1573,6 +1592,7 @@ void ExpanseAudioProcessor::setStateInformation(const void* data, int size)
     restoringColour.store(true);
     setSavedParameterState(state);
     parameters.replaceState(state);
+    freezeResetRequested.store(true, std::memory_order_release);
     requestImpulseFromState();
     // If the project is moved to a machine without the separate default file,
     // retain its saved locked colour as the in-memory reference, without

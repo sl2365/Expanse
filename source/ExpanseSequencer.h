@@ -52,7 +52,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 38> targets
+inline constexpr std::array<TargetInfo, 48> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -91,8 +91,28 @@ inline constexpr std::array<TargetInfo, 38> targets
     { "irModDepth", "IR Modulation Depth (Live)" },
     { "irDrive", "IR Drive (Live)" },
     { "irBits", "IR Bits (Live)" },
-    { "irLoFi", "IR Lo-Fi (Live)" }
+    { "irLoFi", "IR Lo-Fi (Live)" },
+    { "granularGrainSize", "Granular Grain Size" },
+    { "granularScatter", "Granular Scatter" },
+    { "springTension", "Spring Tension" },
+    { "springDispersion", "Spring Dispersion" },
+    { "designerGeometry", "Designer Geometry" },
+    { "designerCoupling", "Designer Coupling" },
+    { "designerReflectionShape", "Designer Reflection Shape" },
+    { "designerReflectionWidth", "Designer Reflection Width" },
+    { "designerFeedbackColour", "Designer Feedback Colour" },
+    { "designerFeedbackDispersion", "Designer Feedback Dispersion" }
 }};
+
+// Block-local assignment snapshot. Negative means unassigned; zero is a
+// legitimate enabled depth. Preserve the first enabled slot for duplicates.
+using TargetDepths = std::array<float, targets.size()>;
+inline void assignFirstTargetDepth(TargetDepths& depths, int choice, float depth) noexcept
+{
+    if (choice <= 0 || choice > static_cast<int>(depths.size())) return;
+    auto& current = depths[static_cast<std::size_t>(choice - 1)];
+    if (current < 0.0f) current = std::clamp(depth, 0.0f, 1.0f);
+}
 
 inline constexpr int mixTargetChoice = 1;
 inline constexpr int outputTargetChoice = 2;
@@ -109,6 +129,12 @@ inline constexpr int shapeTimeTargetChoice = 27;
 inline constexpr int shapeReleaseTargetChoice = 28;
 inline constexpr int duckFirstTargetChoice = 29;
 inline constexpr int irLiveFirstTargetChoice = 33;
+inline constexpr int typeSpecificFirstTargetChoice = 39;
+inline constexpr int algorithmicTargetChoice(std::size_t index) noexcept
+{
+    return index < 16 ? roomFirstTargetChoice + static_cast<int>(index)
+                      : typeSpecificFirstTargetChoice + static_cast<int>(index - 16);
+}
 
 inline int targetChoiceForParameter(const juce::String& parameterId)
 {

@@ -193,6 +193,7 @@ private:
         const expanseTheme::Palette& getThemePalette() const noexcept override { return *componentPalette; }
         juce::Label* createSliderTextBox(juce::Slider&) override;
         juce::Font getPopupMenuFont() override;
+        void getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String&, int, int&, int&, const juce::PopupMenu::Options&) override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
         void drawRotarySlider(juce::Graphics&, int, int, int, int,
                               float, float, float, juce::Slider&) override;
@@ -209,6 +210,7 @@ private:
                                const juce::Drawable*,
                                const juce::Colour*) override;
         void drawPopupMenuBackground(juce::Graphics&, int, int) override;
+        void drawPopupMenuSectionHeader(juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
         juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(
             juce::ComboBox&, juce::Label&) override;
         void setPopupBorderColour(juce::Colour colour)
@@ -246,6 +248,7 @@ private:
     expansefx::reverb::ShapeSettings pendingResponseShape {}, lastResponseShape {};
     float decayGraphRangeDb = 60.0f; // editor-only vertical zoom
     expansefx::reverb::AlgorithmicSettings lastResponseSettings {}, pendingResponseSettings {};
+    bool algorithmicGraphWasVisible = false;
     int lastResponseRate = 0, pendingResponseRate = 0, responseTicks = 0, responseRequestTicks = 3;
     bool lastResponsePreview = false;
     expansefx::reverb::Type lastResponseType = expansefx::reverb::Type::room;
@@ -260,6 +263,7 @@ private:
     expansefx::reverb::ShimmerSpace lastResponseShimmerSpace = expansefx::reverb::ShimmerSpace::classic, pendingResponseShimmerSpace = expansefx::reverb::ShimmerSpace::classic;
     expansefx::reverb::CloudSpace lastResponseCloudSpace = expansefx::reverb::CloudSpace::classic, pendingResponseCloudSpace = expansefx::reverb::CloudSpace::classic;
     expansefx::reverb::GranularSpace lastResponseGranularSpace = expansefx::reverb::GranularSpace::classic, pendingResponseGranularSpace = expansefx::reverb::GranularSpace::classic;
+    expansefx::reverb::ResonatorSpace lastResponseResonatorSpace = expansefx::reverb::ResonatorSpace::harmonic, pendingResponseResonatorSpace = expansefx::reverb::ResonatorSpace::harmonic;
     Dial* mixDial = nullptr;
     Dial* outputDial = nullptr;
     Dial* themeDial = nullptr;
@@ -279,13 +283,88 @@ private:
     Dial* wetShapeReleaseDial = nullptr;
     juce::Label wetShapeTimeValue, wetShapeReleaseValue;
     std::array<Dial*, expansefx::reverb::duckParameters.size()> duckDials {};
-    juce::ToggleButton duckViewButton { "DUCK" };
-    juce::Label duckMeterLabel;
-    bool duckView = false;
+    class FreezeGestureButton final : public juce::ToggleButton
+    {
+    public:
+        void setToggleMode(bool toggle)
+        {
+            if (toggleMode == toggle) return;
+            releaseMomentary();
+            toggleMode = toggle;
+            setClickingTogglesState(toggle);
+        }
+        void mouseDown(const juce::MouseEvent& event) override
+        {
+            if (!isEnabled() || !event.mods.isLeftButtonDown()) return;
+            releaseMomentary();
+            momentaryGesture = false;
+            toggleMouseGesture = toggleMode;
+            if (!toggleMode)
+            {
+                momentaryGesture = true;
+                momentaryHeld = true;
+                setToggleState(true, juce::sendNotificationSync);
+                return;
+            }
+            juce::ToggleButton::mouseDown(event);
+        }
+        void mouseDrag(const juce::MouseEvent& event) override
+        {
+            if (toggleMouseGesture) juce::ToggleButton::mouseDrag(event);
+        }
+        void mouseUp(const juce::MouseEvent& event) override
+        {
+            if (momentaryGesture)
+            {
+                momentaryGesture = false;
+                releaseMomentary();
+                return;
+            }
+            if (toggleMouseGesture)
+            {
+                toggleMouseGesture = false;
+                juce::ToggleButton::mouseUp(event);
+            }
+        }
+        void releaseMomentary()
+        {
+            if (!momentaryHeld) return;
+            momentaryHeld = false;
+            setToggleState(false, juce::sendNotificationSync);
+        }
+        void checkMomentaryRelease()
+        {
+            if (momentaryHeld && (!isShowing() || !isEnabled()
+                || !juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown()))
+                releaseMomentary();
+        }
+        void visibilityChanged() override
+        {
+            if (!isVisible()) releaseMomentary();
+            juce::ToggleButton::visibilityChanged();
+        }
+        void enablementChanged() override
+        {
+            if (!isEnabled()) releaseMomentary();
+            juce::ToggleButton::enablementChanged();
+        }
+    private:
+        bool toggleMode = false;
+        bool momentaryGesture = false;
+        bool toggleMouseGesture = false;
+        bool momentaryHeld = false;
+    };
+    FreezeGestureButton freezeButton;
+    juce::ToggleButton freezeModeButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freezeAttachment;
+    std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment;
+    juce::ToggleButton duckViewButton { "DUCK" }, designerViewButton;
+    juce::Label duckMeterLabel, duckMeterValue;
+    bool duckView = false, designerView = false;
     float displayedDuckReduction = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> wetShapeAttachment;
-    SteppedComboBox reverbTypeBox, roomSpaceBox, hallSpaceBox, chamberSpaceBox, plateSpaceBox, ambienceSpaceBox, vintageSpaceBox, springSpaceBox, shimmerSpaceBox, cloudSpaceBox, granularSpaceBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> reverbTypeAttachment, roomSpaceAttachment, hallSpaceAttachment, chamberSpaceAttachment, plateSpaceAttachment, ambienceSpaceAttachment, vintageSpaceAttachment, springSpaceAttachment, shimmerSpaceAttachment, cloudSpaceAttachment, granularSpaceAttachment;
+    SteppedComboBox reverbTypeBox, roomSpaceBox, hallSpaceBox, chamberSpaceBox, plateSpaceBox, ambienceSpaceBox, vintageSpaceBox, springSpaceBox, shimmerSpaceBox, cloudSpaceBox, granularSpaceBox, resonatorSpaceBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> reverbTypeAttachment, roomSpaceAttachment, hallSpaceAttachment, chamberSpaceAttachment, plateSpaceAttachment, ambienceSpaceAttachment, vintageSpaceAttachment, springSpaceAttachment, shimmerSpaceAttachment, cloudSpaceAttachment, granularSpaceAttachment, resonatorSpaceAttachment;
     std::unique_ptr<juce::ParameterAttachment> engineAttachment;
     juce::ToggleButton loadIrButton { "A" }, loadIrBButton { "B" }, clearIrButton { "X" }, clearIrBButton { "X" };
     juce::ToggleButton exportIrButton;
@@ -315,10 +394,10 @@ private:
     expansefx::reverb::ShapeSettings lastIrResponseShape {};
     bool irDecayDirty = true;
     int lastEngineSelection = -1;
-    bool lastRoomType = false, lastHallType = false, lastChamberType = false, lastPlateType = false, lastAmbienceType = false, lastVintageType = false, lastSpringType = false, lastShimmerType = false, lastCloudType = false, lastGranularType = false;
+    bool lastRoomType = false, lastHallType = false, lastChamberType = false, lastPlateType = false, lastAmbienceType = false, lastVintageType = false, lastSpringType = false, lastShimmerType = false, lastCloudType = false, lastGranularType = false, lastResonatorType = false, lastDesignerType = false;
     void chooseImpulseResponse(bool slotB);
     void chooseIrExport();
-    juce::Label reverbTypeLabel, roomSpaceLabel, hallSpaceLabel, chamberSpaceLabel, plateSpaceLabel, ambienceSpaceLabel, vintageSpaceLabel, springSpaceLabel, shimmerSpaceLabel, cloudSpaceLabel, granularSpaceLabel;
+    juce::Label reverbTypeLabel, roomSpaceLabel, hallSpaceLabel, chamberSpaceLabel, plateSpaceLabel, ambienceSpaceLabel, vintageSpaceLabel, springSpaceLabel, shimmerSpaceLabel, cloudSpaceLabel, granularSpaceLabel, resonatorSpaceLabel;
     juce::ToggleButton bypassButton;
     std::unique_ptr<juce::ParameterAttachment> bypassAttachment;
     juce::ToggleButton mixLockButton;

@@ -25,7 +25,7 @@ set "BUNDLE_BINARY=%BUILD_DIR%\Expanse_artefacts\Release\VST3\Expanse.vst3\Conte
 set "FINAL_PLUGIN=%DIST_DIR%\Expanse.vst3"
 
 echo.
-echo Expanse 64-bit VST3 - v0.1.64 Build
+echo Expanse 64-bit VST3 - v1.79.3 Build
 echo ======================================
 echo.
 
@@ -41,7 +41,7 @@ echo.
 echo [1/4] Checking requirements...
 if not exist "%CMAKE_EXE%" goto :missing_cmake
 if not exist "%JUCE_CMAKE%" goto :missing_juce
-for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h ExpanseReverbParameters.h ExpanseRoom.h ExpanseHall.h ExpanseChamber.h ExpansePlate.h ExpanseAmbience.h ExpanseVintage.h ExpanseSpring.h ExpanseWetShape.h ExpanseDucking.h ExpanseShimmer.h ExpanseCloud.h ExpanseGranular.h ExpanseAlgorithmic.h ExpanseAlgorithmicTone.h ExpanseAlgorithmicModulation.h ExpanseRoomResponse.h ExpanseConvolution.h ExpanseIrWaveform.h ExpanseIrDecay.h ExpanseIrExport.h ExpanseIrShape.h ExpanseIrTransform.h ExpanseIrTone.h ExpanseIrMod.h ExpanseIrCharacter.h ExpanseLiveChorus.h ExpanseLiveCharacter.h ExpanseSequencer.h MidiLearnIcon.h) do (
+for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h ExpanseReverbParameters.h ExpanseRoom.h ExpanseHall.h ExpanseChamber.h ExpansePlate.h ExpanseAmbience.h ExpanseVintage.h ExpanseSpring.h ExpanseWetShape.h ExpanseDucking.h ExpanseWetFreeze.h ExpanseShimmer.h ExpanseCloud.h ExpanseGranular.h ExpanseResonator.h ExpanseDesigner.h ExpanseAlgorithmic.h ExpanseAlgorithmicTone.h ExpanseAlgorithmicModulation.h ExpanseRoomResponse.h ExpanseConvolution.h ExpanseIrWaveform.h ExpanseIrDecay.h ExpanseIrExport.h ExpanseIrShape.h ExpanseIrTransform.h ExpanseIrTone.h ExpanseIrMod.h ExpanseIrCharacter.h ExpanseLiveChorus.h ExpanseLiveCharacter.h ExpanseSequencer.h MidiLearnIcon.h) do (
     if not exist "%SOURCE_DIR%\%%F" goto :missing_source
 )
 if not exist "%PROJECT_ROOT%Resources\logo.png" goto :missing_logo

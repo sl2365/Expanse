@@ -24,19 +24,19 @@ inline constexpr std::array<SpringProfile,springSpaceCount> springProfiles {{
 class Spring
 {
 public:
-    void prepare(double sampleRate, const Settings& initial, SpringSpace space = SpringSpace::twinSpring, float lowTime = 100.f, float highTime = 100.f)
+    void prepare(double sampleRate, const Settings& initial, SpringSpace space = SpringSpace::twinSpring, float lowTime = 100.f, float highTime = 100.f, float tension = 50.f, float dispersionAmount = 50.f)
     {
         rate = static_cast<float>(std::max(8000.0,sampleRate));
         for(auto& d:pre) d.prepare(static_cast<std::size_t>(rate*.5f)+4);
         for(auto& d:early) d.prepare(static_cast<std::size_t>(rate*.15f)+4);
         for(std::size_t i=0;i<lines.size();++i)
         {
-            lines[i].prepare(static_cast<std::size_t>(rate*travel[i]*12.f)+4);
+            lines[i].prepare(static_cast<std::size_t>(rate*travel[i]*14.f)+4);
             for(std::size_t j=0;j<stages;++j)
             {
                 const auto k=i*stages+j;
                 dispersionTime[k]=std::max(1.f,std::round(rate*dispersionSeconds[j]*(1.f+.13f*static_cast<float>(i))));
-                dispersion[k].prepare(static_cast<std::size_t>(dispersionTime[k])+4);
+                dispersion[k].prepare(static_cast<std::size_t>(3.f*dispersionTime[k])+4);
             }
         }
         for(std::size_t i=0;i<outputAP.size();++i)
@@ -46,7 +46,7 @@ public:
         }
         fast=1.f-std::exp(-1.f/(.020f*rate)); slow=1.f-std::exp(-1.f/(.100f*rate));
         dcCoeff=1.f-std::exp(-6.283185307f*90.f/rate);
-        configured=false; setSettings(initial,space,lowTime,highTime); reset();
+        configured=false; setSettings(initial,space,lowTime,highTime,tension,dispersionAmount); reset();
     }
     void reset() noexcept
     {
@@ -57,11 +57,16 @@ public:
         for(auto& d:outputAP) d.reset();
         low.fill(0.f); dc.fill(0.f); inputLow.fill(0.f); current=target;
     }
-    void setSettings(const Settings& values, SpringSpace space = SpringSpace::twinSpring, float lowTime = 100.f, float highTime = 100.f) noexcept
+    void setSettings(const Settings& values, SpringSpace space = SpringSpace::twinSpring, float lowTime = 100.f, float highTime = 100.f, float tension = 50.f, float dispersionAmount = 50.f) noexcept
     {
         space=static_cast<SpringSpace>(std::clamp(static_cast<int>(space),0,springSpaceCount-1));
         lowTime=std::clamp(lowTime*.01f,.5f,2.f); highTime=std::clamp(highTime*.01f,.5f,2.f);
-        if(configured && values==previous && space==previousSpace && lowTime==previousLow && highTime==previousHigh) return;
+        tension=std::clamp(tension,0.f,100.f); dispersionAmount=std::clamp(dispersionAmount,0.f,100.f);
+        if(configured && values==previous && space==previousSpace && lowTime==previousLow && highTime==previousHigh && tension==previousTension && dispersionAmount==previousDispersion) return;
+        const float travelScale=1.f+.0044f*(50.f-tension);
+        // Vary both the allpass coefficient and the spacing of its poles.
+        // The upper half lengthens the chirp rather than only approaching unity.
+        const float dispersionScale=dispersionAmount<=50.f?1.f+.01f*(dispersionAmount-50.f):1.f+.04f*(dispersionAmount-50.f);
         const auto& p=springProfiles[static_cast<std::size_t>(space)];
         const auto percent=[&](std::size_t i){return std::clamp(values[i]*.01f,0.f,1.f);};
         const float damp=percent(5), density=percent(4), diff=percent(3);
@@ -72,9 +77,9 @@ public:
         float norm=0.f;
         for(std::size_t i=0;i<lines.size();++i)
         {
-            target.delay[i]=std::max(1.f,std::round(rate*travel[i]*target.size*p.path[i]*(1.f+1.75f*(1.f-density)*(1.f-density))));
+            target.delay[i]=std::max(1.f,std::round(rate*travel[i]*target.size*p.path[i]*(1.f+1.75f*(1.f-density)*(1.f-density))*travelScale));
             float loop=target.delay[i]/rate;
-            for(std::size_t j=0;j<stages;++j) loop+=dispersionTime[i*stages+j]/rate;
+            for(std::size_t j=0;j<stages;++j) loop+=std::max(1.f,dispersionTime[i*stages+j]*dispersionScale)/rate;
             target.gain[i]=std::exp(-6.907755279f*loop/rtLow);
             target.highGain[i]=std::exp(-6.907755279f*loop/rtHigh);
             target.pickup[i]=p.pickup[i]*(i==0?1.f:(i==1?.22f+.78f*density:density*density));
@@ -82,7 +87,8 @@ public:
         }
         target.norm=.55f/std::sqrt(std::max(.01f,norm));
         target.pre=rate*std::clamp(values[2],0.f,500.f)*.001f;
-        target.dispersion=p.dispersion;
+        target.dispersion=dispersionAmount<=50.f?p.dispersion*(dispersionAmount*.02f):p.dispersion+(.94f-p.dispersion)*((dispersionAmount-50.f)*.02f);
+        target.dispersionScale=dispersionScale;
         target.direct=std::cos(1.570796327f*diff); target.diffuse=std::sin(1.570796327f*diff);
         target.damping=1.f-std::exp(-6.283185307f*std::min(rate*.4f,4200.f-3000.f*damp)/rate);
         target.inputCoeff=1.f-std::exp(-6.283185307f*std::min(rate*.42f,p.bandwidth*(1.f-.5f*damp))/rate);
@@ -90,14 +96,14 @@ public:
         target.width=(width<=1.f?width:1.f+1.4f*(width-1.f))*p.width;
         target.widthNorm=target.width>1.f?std::sqrt(2.f/(1.f+target.width*target.width)):1.f;
         target.balance=percent(7); target.earlyLevel=p.earlyLevel; target.lateLevel=p.lateLevel; target.trim=p.trim;
-        previous=values; previousSpace=space; previousLow=lowTime; previousHigh=highTime; configured=true;
+        previous=values; previousSpace=space; previousLow=lowTime; previousHigh=highTime; previousTension=tension; previousDispersion=dispersionAmount; configured=true;
     }
     Stereo process(float left,float right) noexcept
     {
         const auto smooth=[](float& a,float b,float k){a+=(b-a)*k;};
         smooth(current.size,target.size,slow);
         current.pre+=std::clamp((target.pre-current.pre)*slow,-.45f,.45f);
-        smooth(current.dispersion,target.dispersion,fast); smooth(current.density,target.density,fast);
+        smooth(current.dispersion,target.dispersion,fast); smooth(current.dispersionScale,target.dispersionScale,slow); smooth(current.density,target.density,fast);
         smooth(current.damping,target.damping,fast); smooth(current.width,target.width,fast);
         smooth(current.widthNorm,target.widthNorm,fast); smooth(current.balance,target.balance,fast);
         smooth(current.direct,target.direct,fast); smooth(current.diffuse,target.diffuse,fast);
@@ -129,7 +135,7 @@ public:
             float x=.29f*excitation[i]+current.highGain[i]*returned+(current.gain[i]-current.highGain[i])*low[i];
             for(std::size_t j=0;j<stages;++j)
             {
-                const auto k=i*stages+j; const float delayed=dispersion[k].read(dispersionTime[k]);
+                const auto k=i*stages+j; const float delayed=dispersion[k].read(std::max(1.f,dispersionTime[k]*current.dispersionScale));
                 const float y=delayed-current.dispersion*x; dispersion[k].push(x+current.dispersion*y); x=y;
             }
             lines[i].push(std::clamp(x,-32.f,32.f)); wave[i]=returned*current.pickup[i];
@@ -151,7 +157,7 @@ private:
     static constexpr std::array<float,4> earlyTimes {{.0053f,.0107f,.0169f,.0241f}},earlyWeights {{.29f,-.19f,.13f,-.08f}},outputSeconds {{.0047f,.0113f,.0053f,.0127f}};
     struct Coefficients
     {
-        float size=1,pre=0,dispersion=.5f,density=.75f,damping=1,width=1,widthNorm=1,balance=.7f,direct=1,diffuse=0,norm=1,inputCoeff=1,earlyLevel=1,lateLevel=1,trim=1;
+        float size=1,pre=0,dispersion=.5f,dispersionScale=1.f,density=.75f,damping=1,width=1,widthNorm=1,balance=.7f,direct=1,diffuse=0,norm=1,inputCoeff=1,earlyLevel=1,lateLevel=1,trim=1;
         std::array<float,3> gain{},highGain{},delay{},pickup{};
     } current,target;
     std::array<DelayLine,2> pre,early;
@@ -163,7 +169,7 @@ private:
     std::array<float,3> low{};
     std::array<float,2> dc{},inputLow{};
     Settings previous{}; SpringSpace previousSpace=SpringSpace::twinSpring;
-    float previousLow=1,previousHigh=1;
+    float previousLow=1,previousHigh=1,previousTension=50,previousDispersion=50;
     bool configured=false;
     float rate=44100.f,fast=.001f,slow=.0002f,dcCoeff=.01f;
 };
