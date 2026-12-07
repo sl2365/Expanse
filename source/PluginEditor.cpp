@@ -4722,11 +4722,19 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
         const bool irDial = irPosition != irDials.end();
         const bool duckDial = std::find(duckDials.begin(), duckDials.end(), dial.get()) != duckDials.end();
         const bool show = visible && (!duckDial || duckView) && (!algorithmicDial || algorithmicPage)
-            && (!shimmerDial || processor.getReverbType() == expansefx::reverb::Type::shimmer)
             && (!irDial || irPage)
             && (dial.get() != hybridDial || engine == 2);
         dial->slider.setVisible(show);
         dial->label.setVisible(show);
+        if (shimmerDial)
+        {
+            const bool enabled = processor.getReverbType() == expansefx::reverb::Type::shimmer;
+            dial->slider.setEnabled(enabled);
+            dial->label.setEnabled(enabled);
+            // Keep the full grid visible, including the value and drag heading.
+            dial->slider.setAlpha(enabled ? 1.0f : 0.48f);
+            dial->label.setAlpha(enabled ? 1.0f : 0.48f);
+        }
     }
 
     const bool releaseUsed = expansefx::reverb::usesShapeRelease(processor.getWetShapeSettings().mode);
@@ -6046,7 +6054,7 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
             }
             g.setColour(expanseTheme::colour(palette, expanseTheme::text));
             g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-            const auto& displayedResponse = convolutionSelected ? irStatus.response : roomResponse;
+            const auto& displayedResponse = convolutionSelected ? irDecayResponse : roomResponse;
             if (!convolutionSelected)
                 g.drawText(hybrid ? "ALGO RESPONSE" : (roomResponse.preview ? "RESPONSE (PREVIEW)" : "RESPONSE (LOG TIME)"),
                            25, 68, 236, 14, juce::Justification::centred);
@@ -6192,8 +6200,9 @@ void ExpanseAudioProcessorEditor::resized()
 
     // A single algorithmic layout regardless of whether Hybrid is linked.
     // Reserve the same first slot as Convolution for the shared Hybrid balance.
-    constexpr std::array<std::size_t, 14> algorithmicOrder {{ 0, 1, 2, 3, 4, 10, 12, 5, 6, 7, 8, 9, 11, 13 }};
-    static_assert(algorithmicOrder.size() + 2 == expansefx::reverb::parameters.size());
+    constexpr std::array<std::size_t, 16> algorithmicOrder {{ 0, 6, 2, 4, 8, 10, 12, 14,
+                                                            1, 5, 7, 3, 9, 11, 13, 15 }};
+    static_assert(algorithmicOrder.size() == expansefx::reverb::parameters.size());
     constexpr int irPitch = 55;
     constexpr int irColumns = 10;
     constexpr int irPanelCentre = 555;
@@ -6210,19 +6219,12 @@ void ExpanseAudioProcessorEditor::resized()
         dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 54, 18);
         dial->slider.setBounds(cx - 27, y + 13, 54, 48);
     };
-    if (processor.getReverbType() == expansefx::reverb::Type::shimmer)
-    {
-        constexpr std::array<std::size_t, 16> shimmerOrder {{ 0, 1, 2, 3, 4, 10, 12, 14, 5, 6, 7, 8, 9, 11, 13, 15 }};
-        for (std::size_t i = 0; i < shimmerOrder.size(); ++i)
-            placeCompactDial(reverbDials[shimmerOrder[i]], 365 + 62 * static_cast<int>(i % 8),
-                             static_cast<int>(i / 8), 62);
-    }
-    else
-    {
-        for (std::size_t i = 0; i < algorithmicOrder.size(); ++i)
-            placeCompactDial(reverbDials[algorithmicOrder[i]], 375 + 70 * static_cast<int>(i % 7),
-                             static_cast<int>(i / 7), 70);
-    }
+    // Keep the Shimmer-only column visible but disabled on other types,
+    // so SH TIME/SH REL never move when selecting another algorithm.
+    for (std::size_t i = 0; i < algorithmicOrder.size(); ++i)
+        placeCompactDial(reverbDials[algorithmicOrder[i]],
+            irLeft + (static_cast<int>(i % 8) + 1) * irPitch + irPitch / 2,
+            static_cast<int>(i / 8), irPitch);
     const auto placeCompactIrDial = [&](Dial* dial, int col, int row)
     {
         placeCompactDial(dial, irLeft + col * irPitch + irPitch / 2, row, irPitch);
@@ -6247,28 +6249,53 @@ void ExpanseAudioProcessorEditor::resized()
     chorusLiveButton.setBounds(fxX, fxY + dca::compactRadio::firstRowOffset
                               + dca::compactRadio::rowPitch, 54,
                               dca::compactRadio::rowHeight);
-    // Shared envelope footer in both edit pages; retain the IR-only reversal.
+    // SHAPE has the same right-hand position on both pages. On Algorithmic
+    // place the two dials in the final grid column; on IR retain the compact
+    // footer controls and move REVERSE/status to the left. Independent value
+    // labels stay editable and never overlap a rotary or heading.
     constexpr int footerY = 205;
-    wetShapeLabel.setBounds(276, footerY, 48, 24);
-    wetShapeBox.setBounds(326, footerY + 2, 90, 20);
-    // Right-align each complete heading and editable value beside its 30 px rotary.
+    wetShapeLabel.setBounds(690, footerY, 48, 24);
+    wetShapeBox.setBounds(740, footerY + 2, 90, 20);
+    const int selectedEngine = processor.getEngineSelection();
+    const bool algorithmicPage = selectedEngine == 0 || (selectedEngine == 2 && hybridAlgorithmicPage);
     const int shapeHeadingWidth = juce::jmax(64, juce::jmax(wetShapeTimeDial->label.requiredHeadingWidth(), wetShapeReleaseDial->label.requiredHeadingWidth()));
-    const auto placeShapeDial = [shapeHeadingWidth](Dial* dial, juce::Label& value, int x)
+    const auto placeShapeDial = [&](Dial* dial, juce::Label& value, int x, int row)
     {
-        dial->label.setBounds(x, 200, shapeHeadingWidth, 14);
-        value.setBounds(x, 214, shapeHeadingWidth, 16);
-        dial->slider.setBounds(x + shapeHeadingWidth + 4, 200, 30, 30);
+        dial->label.headingRightAligned = !algorithmicPage;
+        value.setJustificationType(algorithmicPage ? juce::Justification::centred : juce::Justification::centredRight);
+        value.setBorderSize(juce::BorderSize<int>(0, 0, 0, algorithmicPage ? 0 : 2));
+        if (algorithmicPage)
+        {
+            const int cx = irLeft + 9 * irPitch + irPitch / 2;
+            const int y = row == 0 ? 67 : 138;
+            const int width = juce::jmax(irPitch, dial->label.requiredHeadingWidth());
+            dial->label.setBounds(cx - width / 2, y, width, 13);
+            dial->slider.setBounds(cx - 27, y + 13, 54, 30);
+            value.setBounds(cx - 27, y + 43, 54, 18);
+        }
+        else
+        {
+            dial->label.setBounds(x, 200, shapeHeadingWidth, 14);
+            value.setBounds(x, 214, shapeHeadingWidth, 16);
+            dial->slider.setBounds(x + shapeHeadingWidth + 4, 200, 30, 30);
+        }
+        dial->label.repaint();
     };
-    placeShapeDial(wetShapeTimeDial, wetShapeTimeValue, 418);
-    const int releaseX = 418 + shapeHeadingWidth + 38;
-    placeShapeDial(wetShapeReleaseDial, wetShapeReleaseValue, releaseX);
-    const int reverseX = releaseX + shapeHeadingWidth + 38;
-    irReverseButton.setBounds(reverseX, footerY, 72, 24);
-    irStatusLabel.setBounds(reverseX + 76, footerY + 5, juce::jmax(0, 826 - reverseX - 76), 14);
+    // Align the two IR footer dials as a group immediately left of SHAPE.
+    // Keep their measured headings and the existing 4 px inter-dial gap.
+    const int shapeDialWidth = shapeHeadingWidth + 34;
+    const int shapeReleaseX = wetShapeLabel.getX() - 6 - shapeDialWidth;
+    const int shapeTimeX = shapeReleaseX - 4 - shapeDialWidth;
+    placeShapeDial(wetShapeTimeDial, wetShapeTimeValue, shapeTimeX, 0);
+    placeShapeDial(wetShapeReleaseDial, wetShapeReleaseValue, shapeReleaseX, 1);
+    // Main right inset panel: x=274, bottom=232. Equal 6 px margins.
+    duckViewButton.setBounds(280, 200, 36, 26);
+    irReverseButton.setBounds(duckViewButton.getRight() + 4, footerY, 72, 24);
+    const int statusX = irReverseButton.getRight() + 2;
+    irStatusLabel.setBounds(statusX, footerY + 5, shapeTimeX - 4 - statusX, 14);
     for (std::size_t i = 0; i < duckDials.size(); ++i)
         placeCompactDial(duckDials[i], 82 + 122 * static_cast<int>(i % 2), static_cast<int>(i / 2), 108);
     duckMeterLabel.setBounds(28, 199, 230, 16);
-    duckViewButton.setBounds(575, 13, 36, 26);
     placeDial(mixDial, 845, 67, 66);
     placeDial(outputDial, 845, 154, 66);
 
@@ -6464,6 +6491,7 @@ void ExpanseAudioProcessorEditor::timerCallback()
         if (irStatusLabel.getText().isEmpty() || next.ticket != irStatus.ticket || next.revision != irStatus.revision || next.message != irStatus.message || next.name != irStatus.name || next.nameB != irStatus.nameB)
         {
             irStatus = next;
+            irDecayDirty = true;
             const auto updateFile = [](IrFilenameLabel& label, const juce::String& name)
             {
                 const auto text = name.isEmpty() ? juce::String("No WAV loaded") : name;
@@ -6478,6 +6506,25 @@ void ExpanseAudioProcessorEditor::timerCallback()
                 : next.message.startsWith("Preparing") ? "Preparing..."
                 : next.name.isEmpty() && next.nameB.isEmpty() ? "No WAV loaded"
                 : next.message.startsWith("Waiting") ? "Waiting for audio" : "IR error (hover)", juce::dontSendNotification);
+            repaint();
+        }
+    }
+    // Recalculate the display only, from cached IR energy. The exported IR,
+    // original/edited waveforms and audio kernel remain unchanged.
+    if (!presetBrowserOpen && !duckView && isShowing() && convolutionSelected
+        && !(selectedEngine == 2 && hybridAlgorithmicPage) && irView == 0)
+    {
+        auto shape = processor.getWetShapeSettings();
+        if (shape.mode == expansefx::reverb::ShapeMode::natural)
+            shape.timeSeconds = expansefx::reverb::shapeTimeDefault;
+        if (!expansefx::reverb::usesShapeRelease(shape.mode))
+            shape.releaseSeconds = expansefx::reverb::shapeReleaseDefault;
+        if (irDecayDirty || shape != lastIrResponseShape)
+        {
+            irDecayResponse = irStatus.decayEnergy
+                ? irStatus.decayEnergy->shapedResponse(irStatus.response, shape) : irStatus.response;
+            lastIrResponseShape = shape;
+            irDecayDirty = false;
             repaint();
         }
     }

@@ -24,7 +24,7 @@ inline constexpr std::array<ParameterSpec, 21> irShapeParameters {{
     { "irWidth", "IR Width", "WIDTH", "Adjust stereo IR side level; 100% is unchanged.", "%", 0.0f, 200.0f, 0.1f, 100.0f, 100.0f, 1 },
     { "irChorusMode", "FX Mode", "FX MODE", "Choose fixed IR effects or live wet-signal chorus and character processing.", "", 0.0f, 1.0f, 1.0f, 1.0f, 0.5f, 0 },
     { "irDrive", "IR Drive", "DRIVE", "Saturate the IR or live wet signal; zero bypasses saturation.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
-    { "irBits", "IR Bits", "BITS", "Reduce IR or live wet-signal bit depth from 24 to 4 bits; OFF bypasses quantisation.", "bit", irBitsMin, irBitsOff, 1.0f, irBitsOff, 10.0f, 0 },
+    { "irBits", "IR Bits", "BITS", "Reduce IR or live wet-signal bit depth from 24 to 4 bits; OFF bypasses quantisation.", "bit", irBitsMin, irBitsOff, 1.0f, irBitsOff, 14.5f, 0 },
     { "irLoFi", "IR Lo-Fi", "LO-FI", "Reduce IR or live wet-signal sample rate; zero bypasses it.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irStart", "IR Start", "START", "Skip this percentage of the original WAV before retaining LENGTH.", "%", 0.0f, 99.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irCurve", "IR Curve", "CURVE", "Shape attack and release fades; zero is linear.", "%", -100.0f, 100.0f, 0.1f, 0.0f, 0.0f, 1 },

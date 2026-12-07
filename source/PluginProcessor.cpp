@@ -616,7 +616,8 @@ ExpanseAudioProcessor::createParameterLayout()
             continue;
         }
         auto range = juce::NormalisableRange<float>(spec.minimum, spec.maximum, spec.interval);
-        range.setSkewForCentre(spec.centre);
+        // BITS is a linear sequence of 4..24 and OFF (25): equal angular steps.
+        if (juce::String(spec.id) != "irBits") range.setSkewForCentre(spec.centre);
         if (juce::String(spec.id) == "irBits")
         {
             layout.push_back(std::make_unique<APF>(juce::ParameterID(spec.id, 1), spec.name, range, spec.initial,

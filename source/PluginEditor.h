@@ -311,6 +311,9 @@ private:
     juce::Label irStatusLabel;
     std::unique_ptr<juce::FileChooser> irChooser;
     expansefx::reverb::ConvolutionLoader::Status irStatus;
+    expansefx::reverb::Response irDecayResponse;
+    expansefx::reverb::ShapeSettings lastIrResponseShape {};
+    bool irDecayDirty = true;
     int lastEngineSelection = -1;
     bool lastRoomType = false, lastHallType = false, lastChamberType = false, lastPlateType = false, lastAmbienceType = false, lastVintageType = false, lastSpringType = false, lastShimmerType = false, lastCloudType = false, lastGranularType = false;
     void chooseImpulseResponse(bool slotB);

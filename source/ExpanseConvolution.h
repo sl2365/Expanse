@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <juce_dsp/juce_dsp.h>
 #include "ExpanseRoomResponse.h"
+#include "ExpanseIrDecay.h"
 #include "ExpanseIrTransform.h"
 #include "ExpanseIrWaveform.h"
 #include "ExpanseIrExport.h"
@@ -35,6 +36,7 @@ public:
     {
         juce::String name, nameB, message { "Choose a WAV file to begin." };
         Response response;
+        std::shared_ptr<const IrDecayEnergy> decayEnergy;
         IrWaveform originalWaveform, editedWaveform;
         std::uint64_t ticket = 0, revision = 0;
         bool canExport = false;
@@ -262,7 +264,7 @@ private:
                 { attempted = shape; attempted[0] = -1.0f; stablePolls = 0; continue; }
                 next.revision = ++revision;
                 if (!kernel && !newFile && status.response.seconds > 0.0f)
-                { next.response = status.response; next.originalWaveform = status.originalWaveform;
+                { next.response = status.response; next.decayEnergy = status.decayEnergy; next.originalWaveform = status.originalWaveform;
                   next.editedWaveform = status.editedWaveform; next.message += " Previous IR retained."; }
                 preparedValid = kernel != nullptr;
                 if (preparedValid) preparedShape = shape;
@@ -323,6 +325,7 @@ private:
         auto ir = editIr(source, sourceRate, shape);
         const int length = ir.getNumSamples(), channels = ir.getNumChannels();
         std::array<double, Response::bins> energy {};
+        auto decayEnergy = std::make_shared<IrDecayEnergy>(length, sourceRate);
         std::array<int, Response::bins> boundaries {};
         for (std::size_t i = 0; i < boundaries.size(); ++i)
             boundaries[i] = static_cast<int>(std::ceil(sourceRate * Response::timeAtFraction(float(i) / float(Response::bins - 1))));
@@ -334,7 +337,9 @@ private:
             {
                 const float x = ir.getSample(c, i);
                 if (!std::isfinite(x)) { status.message = "WAV contains invalid audio samples."; return {}; }
-                energy[bin] += double(x) * x / channels;
+                const double sampleEnergy = double(x) * x / channels;
+                energy[bin] += sampleEnergy;
+                decayEnergy->add(i, sampleEnergy);
             }
         }
         double remaining = 0;
@@ -358,6 +363,7 @@ private:
             channels == 2 ? C::Stereo::yes : C::Stereo::no, C::Trim::no, C::Normalise::yes);
         result->dsp.prepare({ rate, static_cast<juce::uint32>(block), 2 });
         status.response = measured;
+        status.decayEnergy = std::move(decayEnergy);
         status.editedWaveform = waveform;
         status.message = juce::String(measured.seconds, 2) + " s | " + (channels == 2 ? "Stereo" : "Mono") + " | Normalised";
         return result;

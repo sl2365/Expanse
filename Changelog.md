@@ -1,5 +1,18 @@
 # Expanse Changelog
 
+## v0.1.63 — 2026-12-07
+
+- Keep SHIFT/SHIM visible but disabled and dimmed on all non-Shimmer Algorithmic types; restore full opacity and interaction on Shimmer. Keep the positions fixed.
+- Move the existing duck vector button to the bottom-left of the main knob panel with equal 6 px margins on both edit pages. Shift Convolution REVERSE and IR status right and pack SH TIME/SH REL immediately left of SHAPE with separate heading/value and rotary bounds. No change to audio, state, icon, help, main knob grid or window dimensions.
+- Static source, nominal geometry and ZIP checks; Windows compilation and actual host layout/interaction remain unverified.
+
+## v0.1.62 — 2026-12-07
+
+- Reorder Algorithmic controls into a fixed ten-column grid; reserve the Shimmer column and place SH TIME/SH REL in the last column. SHAPE is right-aligned in both pages. Convolution retains compact footer dials; move REVERSE/status left. Abbreviate DENS and ELY/LT with full-name strip help.
+- BITS uses a linear 4–24/OFF mapping; equal knob and automation steps. Strict state schema 44, no migration.
+- Convolution DECAY estimates shared SHAPE from cached 0.25 ms edited-IR energy; Natural preserves the original measured response. No kernel reload, WAV export or WAVEFORMS changes; live detector, modulation, ducking and other live FX are not simulated.
+- Standalone C++17 warning-as-error tests: 576 shaped decay curves compared against full-rate impulse references at 8/44.1/48/96/192/384 kHz, with 0.653 dB maximum error above −30 dB and at most one graph bin difference at the −30 dB crossing on the tested signal. Natural exact, silence finite, source comparisons and nominal geometry passed. Windows build, host layout and listening remain unverified.
+
 ## v0.1.61 — 2026-12-07
 
 - Replace the DUCK caption with a vector trace of the supplied duck reference, using transparent body and wing cutouts and the same theme-aware icon colours as THEME. Preserve the existing button bounds, panel state, help and DSP; no resource file required.
