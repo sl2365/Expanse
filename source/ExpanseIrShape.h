@@ -30,6 +30,26 @@ inline constexpr std::array<ParameterSpec, 21> irShapeParameters {{
     { "irCurve", "IR Curve", "CURVE", "Shape attack and release fades; zero is linear.", "%", -100.0f, 100.0f, 0.1f, 0.0f, 0.0f, 1 },
     { "irBlend", "IR Blend", "BLEND", "Mix WAV A and B before shared IR editing; 0% is A, 100% is B.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 }
 }};
+// These six effects already have live wet-signal implementations. Only these
+// IR controls are sequencer targets; never modulate the worker's kernel inputs.
+inline constexpr std::array<std::size_t, 6> liveIrTargetIndices {{ 10, 11, 12, 15, 16, 17 }};
+inline constexpr bool isLiveIrTargetIndex(std::size_t index) noexcept
+{
+    for (auto candidate : liveIrTargetIndices)
+        if (candidate == index) return true;
+    return false;
+}
+struct IrRandomRange { std::size_t index; float minimum, maximum; };
+// Conservative one-shot ranges for the eighteen IR editing knobs. Exclude
+// WAV selection, blend, reverse, FX mode, shared shaping and output levels.
+inline constexpr std::array<IrRandomRange, 18> irRandomRanges {{
+    {0, 65.0f, 100.0f}, {1, 0.0f, 12.0f}, {2, 0.0f, 35.0f},
+    {3, -3.0f, 3.0f}, {4, 85.0f, 115.0f}, {6, 20.0f, 250.0f},
+    {7, 6000.0f, 20000.0f}, {8, -3.0f, 3.0f}, {9, -3.0f, 3.0f},
+    {10, 0.0f, 35.0f}, {11, 0.15f, 1.5f}, {12, 15.0f, 65.0f},
+    {13, 70.0f, 130.0f}, {15, 0.0f, 20.0f}, {16, 12.0f, irBitsOff},
+    {17, 0.0f, 15.0f}, {18, 0.0f, 12.0f}, {19, -35.0f, 35.0f}
+}};
 using IrShape = std::array<float, irShapeParameters.size()>;
 inline constexpr IrShape defaultIrShape {{ 100.0f, 0.0f, 0.0f, 0.0f, 100.0f, 0.0f, 20.0f, 20000.0f, 0.0f, 0.0f, 0.0f, 0.7f, 50.0f, 100.0f, 1.0f, 0.0f, irBitsOff, 0.0f, 0.0f, 0.0f, 0.0f }};
 inline IrShape sanitiseIrShape(IrShape shape) noexcept

@@ -1,5 +1,11 @@
 # Expanse Changelog
 
+## v0.1.64 — 2026-12-07
+
+- Keep HYBRID visible but dimmed and disabled on both unlinked edit pages. Restore Random in Convolution, with conservative ranges for eighteen IR knobs and preserved WAVs, BLEND, REVERSE, FX MODE and shared settings. Existing background worker coalesces edits.
+- Add six LIVE-only Convolution sequencer targets (33–38): Chorus, Rate, Depth, Drive, Bits and Lo-Fi. No modulation of IR kernel parameters; no effect in IR mode. Retain baked-kernel guards, full-name help, existing slot count and state rules. Strict schema 45, no migration.
+- Standalone C++17 warning-as-error checks: 10,000 live kernel-invariance comparisons, six baked edit checks, 18 random ranges, 2,000 live modulation blocks at four sample rates, exact neutral live-effect bypass. Exact extracted routing checks for all 16 mode/running/baked-guard combinations; static target metadata and ZIP checks. Windows build, GUI, host sequencing and CPU remain unverified.
+
 ## v0.1.63 — 2026-12-07
 
 - Keep SHIFT/SHIM visible but disabled and dimmed on all non-Shimmer Algorithmic types; restore full opacity and interaction on Shimmer. Keep the positions fixed.

@@ -1168,6 +1168,8 @@ void ExpanseAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffe
     if (convolutionAwake && convolution.current() != nullptr) convolution.current()->dsp.reset();
     convolutionAwake = false;
     liveChorus.reset(); liveCharacter.reset();
+    for (std::size_t i = 0; i < expansefx::reverb::liveIrTargetIndices.size(); ++i)
+        sequencerAnimatedNormalised[static_cast<std::size_t>(expansefx::sequencer::irLiveFirstTargetChoice - 1) + i].store(-1.0f, std::memory_order_relaxed);
     juce::AudioProcessor::processBlockBypassed(buffer, midi);
 }
 
@@ -1183,6 +1185,8 @@ void ExpanseAudioProcessor::processBlock(
         buffer.clear(channel, 0, sampleCount);
     if (sampleCount <= 0 || activeChannels <= 0)
         return;
+    for (std::size_t i = 0; i < expansefx::reverb::liveIrTargetIndices.size(); ++i)
+        sequencerAnimatedNormalised[static_cast<std::size_t>(expansefx::sequencer::irLiveFirstTargetChoice - 1) + i].store(-1.0f, std::memory_order_relaxed);
     const bool sequenceEnabled = load(raw.sequencerEnabled) >= 0.5f;
     const bool hostSync = load(raw.sequencerHostSync) >= 0.5f;
     const auto direction = static_cast<expansefx::sequencer::Direction>(
@@ -1443,12 +1447,23 @@ void ExpanseAudioProcessor::processBlock(
         if (!hybrid) hybridBalance.skip(sampleCount);
         const bool running = convNeeded;
         if (!running && convolutionAwake) { kernel->dsp.reset(); convolutionAwake = false; liveChorus.reset(); liveCharacter.reset(); }
-        // Do not double-chorus an old baked kernel while a clean one is preparing.
-        liveChorus.setControls(running && !kernel->bakedChorus && load(raw.irShape[14]) >= 0.5f
-            ? load(raw.irShape[10]) : 0.0f, load(raw.irShape[11]), load(raw.irShape[12]));
-        const bool characterLive = running && !kernel->bakedCharacter && load(raw.irShape[14]) >= 0.5f;
-        liveCharacter.setControls(characterLive ? load(raw.irShape[15]) : 0.0f,
-            characterLive ? load(raw.irShape[16]) : expansefx::reverb::irBitsOff, characterLive ? load(raw.irShape[17]) : 0.0f);
+        // Only LIVE effects consume sequencer values. Keep APVTS base values
+        // untouched: the kernel worker never sees sequencer modulation.
+        // Do not double-process a previously baked kernel during replacement.
+        const bool liveMode = running && load(raw.irShape[14]) >= 0.5f;
+        const bool chorusLive = liveMode && !kernel->bakedChorus;
+        const bool characterLive = liveMode && !kernel->bakedCharacter;
+        const auto liveValue = [&](std::size_t slot, bool enabled)
+        {
+            const auto index = expansefx::reverb::liveIrTargetIndices[slot];
+            return enabled ? sequenced(expansefx::sequencer::irLiveFirstTargetChoice + static_cast<int>(slot), raw.irShape[index])
+                           : load(raw.irShape[index]);
+        };
+        liveChorus.setControls(chorusLive ? liveValue(0, true) : 0.0f,
+            liveValue(1, chorusLive), liveValue(2, chorusLive));
+        liveCharacter.setControls(characterLive ? liveValue(3, true) : 0.0f,
+            characterLive ? liveValue(4, true) : expansefx::reverb::irBitsOff,
+            characterLive ? liveValue(5, true) : 0.0f);
         // Split oversized host blocks without allocating. Preserve per-sample
         // input/effect/output gate routing and MIX/OUT/bypass smoothing.
         for (int offset = 0; offset < sampleCount;)

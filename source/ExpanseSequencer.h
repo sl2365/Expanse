@@ -52,7 +52,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 32> targets
+inline constexpr std::array<TargetInfo, 38> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -85,7 +85,13 @@ inline constexpr std::array<TargetInfo, 32> targets
     { "duckAmount", "Ducking Amount" },
     { "duckThreshold", "Ducking Threshold" },
     { "duckAttack", "Ducking Attack" },
-    { "duckRelease", "Ducking Release" }
+    { "duckRelease", "Ducking Release" },
+    { "irChorus", "IR Chorus (Live)" },
+    { "irModRate", "IR Modulation Rate (Live)" },
+    { "irModDepth", "IR Modulation Depth (Live)" },
+    { "irDrive", "IR Drive (Live)" },
+    { "irBits", "IR Bits (Live)" },
+    { "irLoFi", "IR Lo-Fi (Live)" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -102,6 +108,7 @@ inline constexpr int roomFirstTargetChoice = 11;
 inline constexpr int shapeTimeTargetChoice = 27;
 inline constexpr int shapeReleaseTargetChoice = 28;
 inline constexpr int duckFirstTargetChoice = 29;
+inline constexpr int irLiveFirstTargetChoice = 33;
 
 inline int targetChoiceForParameter(const juce::String& parameterId)
 {

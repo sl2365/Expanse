@@ -3673,7 +3673,13 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
             dial->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 54, 18);
             dial->label.setBorderSize(juce::BorderSize<int>(0));
         }
-        setPairedStripHelp(dial->slider, dial->label, spec.name, spec.help);
+        if (expansefx::reverb::isLiveIrTargetIndex(i))
+        {
+            dial->help = juce::String(spec.help) + " Sequencer: LIVE mode only.";
+            setPairedStripHelp(dial->slider, dial->label, spec.name, dial->help);
+        }
+        else
+            setPairedStripHelp(dial->slider, dial->label, spec.name, spec.help);
         if (i == 16)
         {
             dial->slider.textFromValueFunction = [](double value)
@@ -4279,7 +4285,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     randomButton.getProperties().set(
         "activeColour", knobIndicatorColour.toString());
     setStripHelp(randomButton,
-        "Randomise the reverb control settings. MIX, OUT and the sequencer stay unchanged.");
+        "Randomise the current reverb edit page. MIX, OUT and the sequencer stay unchanged.");
     randomButton.onClick = [this] { randomiseEffectParameters(); };
     content.addAndMakeVisible(randomButton);
 
@@ -4722,10 +4728,17 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
         const bool irDial = irPosition != irDials.end();
         const bool duckDial = std::find(duckDials.begin(), duckDials.end(), dial.get()) != duckDials.end();
         const bool show = visible && (!duckDial || duckView) && (!algorithmicDial || algorithmicPage)
-            && (!irDial || irPage)
-            && (dial.get() != hybridDial || engine == 2);
+            && (!irDial || irPage);
         dial->slider.setVisible(show);
         dial->label.setVisible(show);
+        if (dial.get() == hybridDial)
+        {
+            const bool enabled = engine == 2;
+            dial->slider.setEnabled(enabled);
+            dial->label.setEnabled(enabled);
+            dial->slider.setAlpha(enabled ? 1.0f : 0.48f);
+            dial->label.setAlpha(enabled ? 1.0f : 0.48f);
+        }
         if (shimmerDial)
         {
             const bool enabled = processor.getReverbType() == expansefx::reverb::Type::shimmer;
@@ -4796,7 +4809,7 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     information.setVisible(! presetBrowserOpen);
     if (presetBrowserOpen) setMidiLearnOpen(false);
     midiLearnButton.setVisible(!presetBrowserOpen);
-    randomButton.setVisible(!presetBrowserOpen && algorithmicPage);
+    randomButton.setVisible(!presetBrowserOpen);
     mixLockButton.setVisible(! presetBrowserOpen);
     presetFolderLabel.setVisible(presetBrowserOpen);
     presetListLabel.setVisible(presetBrowserOpen);
@@ -4933,6 +4946,23 @@ void ExpanseAudioProcessorEditor::updateAnimatedParameterDisplays()
 void ExpanseAudioProcessorEditor::randomiseEffectParameters()
 {
     juce::Random random;
+    const int engine = processor.getEngineSelection();
+    const bool irPage = engine == 1 || (engine == 2 && !hybridAlgorithmicPage);
+    if (irPage)
+    {
+        // One manual edit, not a modulation source. The existing IR worker
+        // coalesces settled parameter changes before preparing a new kernel.
+        for (const auto& edit : expansefx::reverb::irRandomRanges)
+        {
+            const auto& spec = expansefx::reverb::irShapeParameters[edit.index];
+            auto* parameter = processor.parameters.getParameter(spec.id);
+            const float value = edit.minimum + random.nextFloat() * (edit.maximum - edit.minimum);
+            setParameterActualValue(parameter, edit.index == 16 ? std::round(value) : value);
+        }
+        information.setText("RANDOMISE | IR controls randomised; WAVs, BLEND, FX MODE, REVERSE and shared controls unchanged.",
+                            juce::dontSendNotification);
+        return;
+    }
     // Conservative preview settings. Do not touch MIX, OUT or the sequencer.
     const std::array<std::pair<float, float>, 8> limits {{
         { 0.4f, 6.0f }, { 20.0f, 85.0f }, { 0.0f, 80.0f },

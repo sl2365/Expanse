@@ -143,7 +143,7 @@ private:
     void updateMidiCapture();
     void loadMidiMappings();
     void saveMidiMappings() const;
-    static constexpr int stateSchemaVersion = 44;
+    static constexpr int stateSchemaVersion = 45;
     static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
