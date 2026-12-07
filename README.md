@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Release](https://img.shields.io/github/v/release/sl2365/Expanse?style=for-the-badge-square&logo=github&logoColor=white&color=orange)](https://github.com/sl2365/Expanse/releases/latest/download/Expanse.rar)
+[![Release](https://img.shields.io/github/v/release/sl2365/Expanse?style=for-the-badge-square&logo=github&logoColor=white&color=red)](https://github.com/sl2365/Expanse/releases/latest/download/Expanse.rar)
 [![Release Date](https://img.shields.io/github/release-date/sl2365/Expanse?style=for-the-badge-square&logo=github&logoColor=white&color=yellow)](https://github.com/sl2365/Expanse/releases)
 [![Latest Asset Downloads](https://img.shields.io/github/downloads/sl2365/Expanse/latest/Expanse.rar?style=for-the-badge-square&logo=github&logoColor=white&label=downloads-latest&displayAssetName=false&color=blue)](https://github.com/sl2365/Expanse/releases/latest)
 [![Total Downloads](https://img.shields.io/github/downloads/sl2365/Expanse/total?style=for-the-badge-square&logo=github&logoColor=white&label=downloads-total&color=blue)](https://github.com/sl2365/Expanse/releases)
