@@ -16,6 +16,7 @@ const juce::Colour knobValueColour(knobLabelColour.brighter(0.18f));
 const juce::Colour controlAccentColour(0xff65cbb9);
 const juce::Colour knobIndicatorColour(0xffd2b84f);
 const juce::Colour tempoSyncLedColour(0xff55c96b);
+const juce::Colour freezeActiveColour(0xff69bfff);
 const juce::Colour linkLedColour(0xffffad42);
 const juce::Colour bipolarLedColour(0xffd96b72);
 const juce::Colour unipolarNegativeLedColour(0xff8f68cf);
@@ -1646,9 +1647,10 @@ public:
         addMouseListener(this, true);
         addAndMakeVisible(grid);
         addAndMakeVisible(targets);
-        const std::array<juce::Component*, 33> components
+        const std::array<juce::Component*, 36> components
         {{ &hostSync, &enabledButton, &bipolarButton,
-           &animateButton, &gateModeButton,
+           &animateButton, &gateModeButtons[0], &gateModeButtons[1],
+           &gateModeButtons[2], &gateModeButtons[3],
            &waveformBox, &userSequenceBox, &directionBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider, &colourSlider,
@@ -1674,7 +1676,6 @@ public:
         hostSync.getProperties().set("midiLearnId", "sequencerHostSync");
         enabledButton.getProperties().set("midiLearnId", "sequencerEnabled");
         rangeLinkButton.getProperties().set("midiLearnId", "sequencerRangeLink");
-        gateModeButton.getProperties().set("midiLearnId", "sequencerGateMode");
         hostSync.setButtonText("HOST SYNC");
         enabledButton.setButtonText("ON");
         bipolarButton.setButtonText("UNIPOLAR +");
@@ -1683,7 +1684,6 @@ public:
         enabledButton.setName("Sequencer On");
         bipolarButton.setName("Sequencer Polarity");
         animateButton.setName("Animate");
-        gateModeButton.setName("Gate Mode");
         waveformBox.setName("Waveform");
         userSequenceBox.setName("User Sequence");
         directionBox.setName("Direction");
@@ -1719,12 +1719,18 @@ public:
         bipolarButton.setClickingTogglesState(false);
         bipolarButton.setToggleState(true, juce::dontSendNotification);
         bipolarButton.getProperties().set("fixedLedCentreX", 9.0f);
-        gateModeButton.setClickingTogglesState(false);
-        gateModeButton.setToggleState(true, juce::dontSendNotification);
-        gateModeButton.getProperties().set("fixedLedCentreX", 9.0f);
-        gateModeButton.setColour(juce::ToggleButton::textColourId,
-                                 knobLabelColour);
-        gateModeButton.getProperties().set("sequencerLabelStyle", true);
+        for (auto* button : { &hostSync, &animateButton, &bipolarButton })
+            button->getProperties().set("smallSequencerLed", true);
+        const std::array<juce::String, 4> gateModeNames { "INPUT", "EFFECT", "OUTPUT", "OFF" };
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+        {
+            auto& button = gateModeButtons[i];
+            button.setButtonText(gateModeNames[i]);
+            button.setName("Gate Mode: " + gateModeNames[i]);
+            dca::compactRadio::configure(button);
+            button.setClickingTogglesState(false);
+            button.getProperties().set("midiLearnId", "sequencerGateMode");
+        }
         nudgeLeft.getProperties().set("midiLearnId", "sequencerStepNudge");
         nudgeRight.getProperties().set("midiLearnId", "sequencerStepNudge");
         gateNudgeLeft.getProperties().set("midiLearnId", "sequencerGateNudge");
@@ -1789,8 +1795,10 @@ public:
             "Set how much of a step remains open in Short Gate mode");
         setStripHelp(longGateSlider,
             "Set how much of a step remains open in Long Gate mode");
-        setStripHelp(gateModeButton,
-            "Choose whether Gate acts before the effect, on the effect signal, on the complete output, or is bypassed");
+        setStripHelp(gateModeButtons[0], "Gate the input signal before the effect");
+        setStripHelp(gateModeButtons[1], "Gate the effect signal only");
+        setStripHelp(gateModeButtons[2], "Gate the complete output signal");
+        setStripHelp(gateModeButtons[3], "Bypass Gate processing");
 
         // These headings are painted, so give them invisible help hit areas
         // with the same descriptions as their corresponding controls.
@@ -1931,7 +1939,8 @@ public:
                     if (! updatingGateModeParameter)
                         syncGateModeFromParameter();
                 }, nullptr);
-            gateModeButton.onClick = [this] { cycleGateMode(); };
+            for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+                gateModeButtons[i].onClick = [this, i] { selectGateMode(static_cast<int>(i)); };
             gateModeAttachment->sendInitialUpdate();
             syncGateModeFromParameter();
         }
@@ -2259,7 +2268,10 @@ public:
         shortGateSlider.setBounds(561, 26, 44, 48);
         longGateLabel.setBounds(611, 11, 60, 13);
         longGateSlider.setBounds(619, 26, 44, 48);
-        gateModeButton.setBounds(676, 31, 96, 24);
+        // Four headerless radio rows in the former Gate Mode cell.
+        // The shared 10 px ring and 9 px label stay intact; only row pitch is compacted.
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+            gateModeButtons[i].setBounds(686, 12 + static_cast<int>(i) * 16, 76, 16);
         colourSlider.setBounds(781, 29, 30, 30);
         saturationSlider.setBounds(819, 29, 30, 30);
         luminanceSlider.setBounds(857, 29, 30, 30);
@@ -2351,20 +2363,9 @@ private:
     {
         gateMode = juce::jlimit(0, 3, gateMode);
         displayedGateMode = gateMode;
-        const auto text = gateMode == 0 ? "INPUT"
-                        : gateMode == 1 ? "EFFECT"
-                        : gateMode == 2 ? "OUTPUT"
-                                        : "OFF";
-        const auto colour = gateMode == 0 ? linkLedColour
-                          : gateMode == 1 ? controlAccentColour
-                          : gateMode == 2 ? bipolarLedColour
-                                          : juce::Colour(0xff596069);
-        gateModeButton.setButtonText(text);
-        gateModeButton.getProperties().set(
-            "activeColour", colour.toString());
-        gateModeButton.setToggleState(
-            gateMode != 3, juce::dontSendNotification);
-        gateModeButton.repaint();
+        for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
+            gateModeButtons[i].setToggleState(static_cast<int>(i) == gateMode,
+                                               juce::dontSendNotification);
     }
 
     void syncGateModeFromParameter()
@@ -2377,12 +2378,11 @@ private:
             setGateMode(mode);
     }
 
-    void cycleGateMode()
+    void selectGateMode(int nextMode)
     {
-        if (gateModeAttachment == nullptr)
+        if (gateModeAttachment == nullptr || nextMode == displayedGateMode)
             return;
 
-        const int nextMode = (juce::jlimit(0, 3, displayedGateMode) + 1) % 4;
         setGateMode(nextMode);
         const juce::ScopedValueSetter<bool> guard(
             updatingGateModeParameter, true);
@@ -2420,8 +2420,9 @@ private:
             return;
 
         sequencerControlsEnabled = shouldEnable;
-        const std::array<juce::Component*, 34> controls
-        {{ &hostSync, &bipolarButton, &animateButton, &gateModeButton,
+        const std::array<juce::Component*, 37> controls
+        {{ &hostSync, &bipolarButton, &animateButton,
+           &gateModeButtons[0], &gateModeButtons[1], &gateModeButtons[2], &gateModeButtons[3],
            &waveformBox, &userSequenceBox, &directionBox,
            &rateSlider, &startSlider, &endSlider, &attackSlider,
            &releaseSlider, &peakSlider, &moveSlider, &colourSlider,
@@ -2629,7 +2630,7 @@ private:
     dca::compactRadio::LedLabelToggle enabledButton;
     dca::compactRadio::LedLabelToggle bipolarButton;
     dca::compactRadio::LedLabelToggle animateButton;
-    dca::compactRadio::LedLabelToggle gateModeButton;
+    std::array<dca::compactRadio::LedLabelToggle, 4> gateModeButtons;
     juce::ToggleButton rangeLinkButton;
     juce::ToggleButton colourLockButton;
     juce::uint32 lastUserRefresh = 0;
@@ -3074,7 +3075,8 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
     if (static_cast<bool>(button.getProperties().getWithDefault("freezeModeLed", false)))
     {
         // One control owns the caption and LED: one hit area and one help string.
-        const auto led = juce::Rectangle<float>(10.0f, 10.0f)
+        const auto led = juce::Rectangle<float>(dca::compactRadio::smallSequencerDiameter,
+                                                dca::compactRadio::smallSequencerDiameter)
             .withCentre({ bounds.getCentreX(), 18.0f });
         if (active && enabled)
         {
@@ -3103,7 +3105,7 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
                                          : active && enabled ? (yellowActive ? expanseTheme::ink(*this, juce::Colour(0xff47432c)) : activeColour.darker(0.32f))
                                          : expanseTheme::ink(*this, juce::Colour(0xff242a30)));
             g.fillRoundedRectangle(buttonBounds, 3.0f);
-            g.setColour(snowflakeIcon && active && enabled ? juce::Colour(0xff69bfff)
+            g.setColour(snowflakeIcon && active && enabled ? freezeActiveColour
                                          : active && enabled ? (yellowActive ? expanseTheme::ink(*this, knobIndicatorColour) : activeColour.brighter(0.12f))
                                          : (shouldDrawButtonAsHighlighted
                                                 ? expanseTheme::ink(*this, knobLabelColour)
@@ -3307,7 +3309,7 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
     const bool centredLed = ledOnly || statusLedOnly;
     const float diameter = centredLed
                          ? juce::jmin(bounds.getWidth(), bounds.getHeight()) - 6.0f
-                         : 10.0f;
+                         : dca::compactRadio::labelLedDiameter(button);
     const juce::Font toggleFont(sequencerLabelStyle
         ? juce::FontOptions(10.5f, juce::Font::bold)
         : juce::FontOptions(11.0f));
@@ -4064,7 +4066,9 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     dca::compactRadio::configure(hybridEngineButton);
     hybridEngineButton.setClickingTogglesState(false);
     hybridEngineButton.getProperties().set("solidCompactLed", true);
-    hybridEngineButton.getProperties().set("activeColour", tempoSyncLedColour.toString());
+    hybridEngineButton.getProperties().set("smallCompactLed", true);
+    hybridEngineButton.getProperties().set("activeColour", freezeActiveColour.toString());
+    hybridEngineButton.getProperties().set("fixedActiveColour", true);
     hybridEngineButton.getProperties().set("midiLearnId", expansefx::reverb::engineParameterId);
     content.addChildComponent(hybridEngineButton);
     configureCombo(reverbTypeBox, reverbTypeLabel, "Type",
@@ -4872,11 +4876,13 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     }
     for (const auto& dial : dials)
     {
-        // The browser replaces the main panel, never the header. BLEND is
-        // a header control even though it belongs to the IR dial collection.
-        const bool headerDial = dial.get() == themeDial || dial.get() == irDials[20];
-        const bool visible = headerDial || (dial.get() == browserMixDial
-            ? presetBrowserOpen : !presetBrowserOpen);
+        // Preserve contextual header controls, but swap THEME for MIX
+        // while browsing presets. BLEND remains an IR header control.
+        const bool visible = dial.get() == themeDial
+            ? !presetBrowserOpen
+            : (dial.get() == browserMixDial
+                ? presetBrowserOpen
+                : (dial.get() == irDials[20] || !presetBrowserOpen));
         const auto algorithmicPosition = std::find(reverbDials.begin(), reverbDials.end(), dial.get());
         const bool algorithmicDial = algorithmicPosition != reverbDials.end();
         const auto dialIndex = static_cast<std::size_t>(algorithmicPosition - reverbDials.begin());
@@ -4985,7 +4991,7 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     if (presetBrowserOpen) setMidiLearnOpen(false);
     midiLearnButton.setVisible(!presetBrowserOpen);
     randomButton.setVisible(!presetBrowserOpen);
-    mixLockButton.setVisible(true);
+    mixLockButton.setVisible(! presetBrowserOpen);
     presetFolderLabel.setVisible(presetBrowserOpen);
     presetListLabel.setVisible(presetBrowserOpen);
     presetFolderTree.setVisible(presetBrowserOpen);
@@ -6355,7 +6361,7 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
         const auto lower = convolutionEngineButton.getBounds().toFloat();
         const float x = upper.getX() + dca::compactRadio::centreX;
         const float radius = dca::compactRadio::diameter * 0.5f;
-        g.setColour(expanseTheme::ink(*this, tempoSyncLedColour));
+        g.setColour(freezeActiveColour);
         g.drawLine(x, upper.getCentreY() + radius,
                    x, lower.getCentreY() - radius, 1.5f);
     }
@@ -6614,22 +6620,20 @@ void ExpanseAudioProcessorEditor::resized()
     }
     if (browserMixDial != nullptr)
     {
-        // Keep THEME in its usual header position. Use the browser's
-        // action column for the temporary MIX and its existing lock.
-        browserMixDial->label.setBounds(861, 172, 30, 12);
-        browserMixDial->slider.setBounds(861, 186, 30, 30);
+        // The temporary MIX occupies precisely the THEME header slot.
+        browserMixDial->label.setBounds(designWidth - 118, 2, 58, 12);
+        browserMixDial->slider.setBounds(designWidth - 104, 16, 30, 30);
     }
-    mixLockButton.setBounds(presetBrowserOpen ? 893 : 891,
-                            presetBrowserOpen ? 193 : 66, 14, 14);
+    mixLockButton.setBounds(891, 66, 14, 14);
     bypassButton.setBounds(designWidth - 47, 16, 30, 30);
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
     presetListLabel.setBounds(298, 66, 560, 14);
     presetFolderTree.setBounds(26, 82, 256, 168);
     presetList.setBounds(296, 82, 564, 168);
-    presetSaveButton.setBounds(870, 82, 26, 26);
-    presetSaveAsButton.setBounds(870, 112, 26, 26);
-    presetOpenFolderButton.setBounds(870, 142, 26, 26);
+    presetSaveButton.setBounds(870, 85, 26, 26);
+    presetSaveAsButton.setBounds(870, 130, 26, 26);
+    presetOpenFolderButton.setBounds(870, 175, 26, 26);
 
     information.setBounds(25, 236, 765, 28);
     midiLearnButton.setBounds(800, 236, 26, 26);

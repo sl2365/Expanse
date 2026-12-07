@@ -4,10 +4,28 @@
 #include <functional>
 #include <memory>
 #include <cmath>
+#include <string_view>
 
 namespace expanseTheme
 {
 using Rect=juce::Rectangle<int>;
+// Opaque RGB only: accept #RRGGBB or RRGGBB, without interpreting partial input.
+inline std::optional<std::uint32_t> parseThemeHex(std::string_view code) noexcept
+{
+    if (!code.empty() && code.front()=='#') code.remove_prefix(1);
+    if (code.size()!=6) return std::nullopt;
+    std::uint32_t rgb=0;
+    for (const char c:code)
+    {
+        unsigned digit=0;
+        if (c>='0' && c<='9') digit=static_cast<unsigned>(c-'0');
+        else if (c>='a' && c<='f') digit=static_cast<unsigned>(c-'a'+10);
+        else if (c>='A' && c<='F') digit=static_cast<unsigned>(c-'A'+10);
+        else return std::nullopt;
+        rgb=(rgb<<4u)|digit;
+    }
+    return rgb|0xff000000u;
+}
 inline void textAt(juce::Graphics& g, const juce::String& text, Rect b, juce::Colour c,
                    float size=11.f, bool bold=false, juce::Justification align=juce::Justification::centred)
 {
@@ -64,6 +82,22 @@ public:
     }
 };
 
+// Transparent hit target over the original native picker preview. The native
+// preview remains visible at rest; the editor occupies its exact bounds only
+// while editing. Paint the border above both states.
+class ThemeHexPreview final : public juce::Component
+{
+public:
+    std::function<void()> onEdit;
+    void setOutline(juce::Colour c) { outline=c; repaint(); }
+    void paintOverChildren(juce::Graphics& g) override
+    { g.setColour(outline); g.drawRect(getLocalBounds(),1); }
+    void mouseDown(const juce::MouseEvent& e) override
+    { if(e.mods.isLeftButtonDown() && onEdit) onEdit(); }
+private:
+    juce::Colour outline;
+};
+
 // Exact SV-Sampler gear glyph, painted by the shared header button renderer.
 inline void drawGearIcon(juce::Graphics& g, juce::Rectangle<float> bounds)
 {
@@ -96,7 +130,23 @@ public:
         scaledControls.setInterceptsMouseClicks(false,true);
         scaledControls.addAndMakeVisible(roleList); scaledControls.addAndMakeVisible(picker);
         roleList.setModel(this); roleList.setRowHeight(26); roleList.setMultipleSelectionEnabled(false);
-        roleList.updateContent(); roleList.selectRow(0);
+        roleList.updateContent();
+        scaledControls.addAndMakeVisible(hexPreview);
+        hexPreview.setMouseCursor(juce::MouseCursor::IBeamCursor);
+        hexPreview.onEdit=[this] { beginHex(); };
+        hexPreview.addChildComponent(hexEditor);
+        hexEditor.setName("Hex colour");
+        hexEditor.setMultiLine(false);
+        hexEditor.setReturnKeyStartsNewLine(false);
+        hexEditor.setSelectAllWhenFocused(true);
+        hexEditor.setJustification(juce::Justification::centred);
+        hexEditor.setFont(juce::Font(juce::FontOptions(14.f,juce::Font::bold)));
+        hexEditor.setPopupMenuEnabled(true);
+        hexEditor.onTextChange=[this] { applyHex(); };
+        hexEditor.onReturnKey=[this] { finishHex(); };
+        hexEditor.onEscapeKey=[this] { finishHex(); };
+        hexEditor.onFocusLost=[this] { finishHex(); };
+        roleList.selectRow(0);
         for(auto* b:{&resetOne,&resetAll,&saveDefault,&load,&save,&saveAs,&close}) scaledControls.addAndMakeVisible(*b);
         picker.addChangeListener(this);
         resetOne.onClick=[this] { palette[selected()]=roles[selected()].factory; changedPalette(); };
@@ -109,6 +159,9 @@ public:
     ~ComponentThemeEditor() override
     {
         closing=true;
+        hexPreview.onEdit=nullptr;
+        hexEditor.onTextChange=nullptr; hexEditor.onReturnKey=nullptr;
+        hexEditor.onEscapeKey=nullptr; hexEditor.onFocusLost=nullptr;
         picker.removeChangeListener(this); roleList.setModel(nullptr);
         juce::PopupMenu::dismissAllActiveMenus(); chooser.reset();
         if(overwriteWindow) { overwriteWindow->exitModalState(0); overwriteWindow->setLookAndFeel(nullptr); overwriteWindow.reset(); }
@@ -124,7 +177,7 @@ public:
             addToDesktop(juce::ComponentPeer::windowHasDropShadow | juce::ComponentPeer::windowIsTemporary);
             refresh(); setVisible(true); updateStacking(); toFront(true);
         }
-        else if(!visible) { if(themeMenuOpen) juce::PopupMenu::dismissAllActiveMenus(); setVisible(false); setAlwaysOnTop(false); removeFromDesktop(); }
+        else if(!visible) { finishHex(); if(themeMenuOpen) juce::PopupMenu::dismissAllActiveMenus(); setVisible(false); setAlwaysOnTop(false); removeFromDesktop(); }
         if(onVisibility) onVisibility(visible);
     }
     void setZoomScale(float scale)
@@ -143,10 +196,24 @@ public:
         externalDialogActive = activeDialog;
         updateStacking();
     }
-    void refresh()
+    void refresh(bool keepHexText=false)
     {
         look.update(palette);
         picker.setCurrentColour(juce::Colour(palette[selected()]),juce::dontSendNotification);
+        const auto previewColour=juce::Colour(palette[selected()]);
+        const auto ink=previewColour.contrasting();
+        auto outline=colour(palette,border);
+        if(std::abs(outline.getPerceivedBrightness()-previewColour.getPerceivedBrightness())<.12f)
+            outline=previewColour.interpolatedWith(ink,.25f);
+        hexPreview.setOutline(outline);
+        hexEditor.setColour(juce::TextEditor::backgroundColourId,previewColour);
+        hexEditor.applyColourToAllText(ink);
+        hexEditor.setColour(juce::TextEditor::outlineColourId,juce::Colours::transparentBlack);
+        hexEditor.setColour(juce::TextEditor::focusedOutlineColourId,juce::Colours::transparentBlack);
+        hexEditor.setColour(juce::TextEditor::highlightColourId,ink.withAlpha(.25f));
+        hexEditor.setColour(juce::TextEditor::highlightedTextColourId,ink);
+        hexEditor.setColour(juce::CaretComponent::caretColourId,ink);
+        if(!keepHexText) normaliseHex();
         roleList.setColour(juce::ListBox::backgroundColourId,colour(palette,inset));
         for(int row=0;row<getNumRows();++row) roleList.repaintRow(row);
         repaint(); picker.repaint();
@@ -167,6 +234,9 @@ public:
         scaledControls.setBounds(0,0,designWidth,designHeight);
         scaledControls.setTransform(juce::AffineTransform::scale(zoomScale));
         roleList.setBounds(12,51,224,357); picker.setBounds(254,74,324,264);
+        // Native ColourSelector uses a 4 px inset and a 30 px preview at this size.
+        hexPreview.setBounds(258,78,316,30);
+        hexEditor.setBounds(hexPreview.getLocalBounds());
         resetOne.setBounds(258,348,100,27); resetAll.setBounds(364,348,86,27); saveDefault.setBounds(456,348,118,27);
         load.setBounds(258,381,74,27); save.setBounds(338,381,74,27); saveAs.setBounds(418,381,76,27); close.setBounds(500,381,74,27);
     }
@@ -202,11 +272,42 @@ private:
             else if(result==2 && safe->copiedColour) { safe->palette[target]=*safe->copiedColour; safe->roleList.selectRow(static_cast<int>(target)); safe->changedPalette(); }
         });
     }
-    void selectedRowsChanged(int) override { refresh(); }
+    void selectedRowsChanged(int) override { finishHex(); refresh(); }
     std::size_t selected() const { return static_cast<std::size_t>(juce::jlimit(0,static_cast<int>(count)-1,roleList.getSelectedRow())); }
     void changeListenerCallback(juce::ChangeBroadcaster*) override
     { if(isVisible()) { palette[selected()]=opaque(picker.getCurrentColour().getARGB()); changedPalette(); } }
     void changedPalette() { if(onChanged) onChanged(); refresh(); }
+    void beginHex()
+    {
+        if(closing || !isVisible() || hexEditor.isVisible()) return;
+        editingRole=selected();
+        normaliseHex();
+        hexEditor.setVisible(true);
+        hexEditor.grabKeyboardFocus();
+        hexEditor.selectAll();
+    }
+    void finishHex()
+    {
+        if(closing || !hexEditor.isVisible()) return;
+        applyHex();
+        hexEditor.setVisible(false);
+        normaliseHex();
+    }
+    void normaliseHex()
+    {
+        if(closing) return;
+        hexEditor.setText(juce::Colour(palette[selected()]).toDisplayString(false).toUpperCase(),false);
+    }
+    void applyHex()
+    {
+        if(closing || !isVisible() || !hexEditor.isVisible() || editingRole!=selected()) return;
+        const auto parsed=parseThemeHex(hexEditor.getText().trim().toStdString());
+        if(!parsed || *parsed==palette[selected()]) return;
+        palette[selected()]=*parsed;
+        if(onChanged) onChanged();
+        // Do not rewrite the field or move the caret while typing/pasting.
+        refresh(true);
+    }
     void report(const juce::String& status) { if(onStatus) onStatus("THEME | "+status); }
     void updateStacking()
     {
@@ -330,7 +431,8 @@ private:
     float zoomScale=1.f;
     ThemeLook look;
     juce::Component scaledControls;
-    juce::ListBox roleList; ThemeColourSelector picker;
+    juce::ListBox roleList; ThemeColourSelector picker; ThemeHexPreview hexPreview; juce::TextEditor hexEditor;
+    std::size_t editingRole=0;
     std::optional<std::uint32_t> copiedColour;
     juce::TextButton resetOne{"Reset colour"},resetAll{"Reset all"},saveDefault{"Set as Default"},load{"Load"},save{"Save"},saveAs{"Save As"},close{"Close"};
     std::unique_ptr<juce::FileChooser> chooser; std::unique_ptr<juce::AlertWindow> overwriteWindow;

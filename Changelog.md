@@ -1,3 +1,39 @@
+## v1.79.10 — Exact original preset browser layout (2026-12-07)
+
+- Restore the original 45 px action-button pitch from Template v0.1.41 and Expanse v0.1.75. Hide Mix Lock while browsing without changing its state; restore it on closing the browser. Retain the original header MIX/THEME swap and all other header controls.
+- GUI only; exact shared source geometry and visibility checks passed. Windows build and host visual checks outstanding.
+
+## v1.79.9 — Preset browser MIX position (2026-12-07)
+
+- Restore the temporary MIX knob and heading to exactly the THEME header bounds while browsing presets; hide THEME until the browser closes. Restore Mix Lock to its original panel position. Preserve all other header controls, audio behaviour and parameter bindings.
+- GUI only; Windows build and host visual checks outstanding.
+
+## v1.79.8 — Original theme hex preview (2026-12-07)
+
+- Restore the original native full-width colour preview, exact picker geometry and centred contrasting native hex text. Add a subtle one-pixel outline and edit in place on click, retaining validated typing and clipboard paste. Remove the separate swatch. GUI only; Windows build and host visual checks outstanding.
+
+## v1.79.7 — Editable theme hex colour and gradient (2026-12-07)
+
+- Replace the read-only picker preview with an editable RGB hex field and separate swatch. Native clipboard paste, optional #, case-insensitive six-digit validation and immediate palette/picker updates; restore canonical text on Enter, Escape or focus loss. Preserve zoom, palette schema and save/load.
+- Set factory Right gradient top / colour bar to #6E3932 and its lower endpoint to the darker shade; preserve the independently editable popup accent and other factory colours. Existing saved palettes are not overwritten.
+- GUI only. Windows build and actual host interaction remain unverified.
+
+## v1.79.6 — Freeze and Hybrid LED size (2026-12-07)
+
+- Reduce only the Freeze mode M/T LED and solid HYBRID MODE LED from 10 to 8 design pixels, matching the existing Afterglow-reference small status LED size. Keep label alignment, centres, colours, glow treatment and the Hybrid connector unchanged. Compact hit testing follows the smaller Hybrid circle while retaining the existing text anchor.
+- No DSP, parameters, preset schema, layout or other LED size changes. Windows build and host visual checks remain unverified.
+
+## v1.79.5 — Sequencer LED and Gate Mode styling (2026-12-07)
+
+- Keep ON at a 10 px solid LED; use an 8 px solid LED for HOST SYNC, ANIMATE and the bipolar/unipolar switch (size estimated from the supplied Afterglow Freeze mode GIF). Preserve colours, label fonts and LED-to-text hit testing.
+- Replace the cycling Gate Mode button with four directly selectable amber ring-and-dot options: INPUT, EFFECT, OUTPUT, OFF. Use the existing compact radio renderer and a headerless 16 px row pitch to fit the original cell. Preserve the single existing parameter and MIDI Learn target, host automation, state, and disabled-state behaviour.
+- GUI only. Windows build and host visual checks remain unverified.
+
+## v1.79.4 — Hybrid indicator colour (2026-12-07)
+
+- Match the Hybrid MODE active LED and connecting line to the Freeze active-border blue (#69BFFF), independent of theme sync and MIDI Learn colours. Preserve inactive styling, layout and all DSP/parameters.
+- GUI only; static source and ZIP checks passed. Windows build and host visuals remain unverified.
+
 ## v1.79.3 — Duck panel alignment (2026-12-07)
 
 - Bring the ducking knob columns closer together (82 px pitch), retaining the existing knob sizes, row positions and panel centre. Align GAIN REDUCTION and the live dB value with opposite edges of the existing meter.

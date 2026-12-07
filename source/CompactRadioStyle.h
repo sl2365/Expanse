@@ -19,6 +19,21 @@ inline constexpr int rowPitch = 20;
 inline constexpr int headingInset = static_cast<int>(centreX - diameter * 0.5f);
 inline juce::Colour textColour() { return juce::Colour(0xff8d949e); }
 
+// Smaller solid sequencer status LEDs share this size with their hit test.
+inline constexpr float smallSequencerDiameter = 8.0f;
+inline float labelLedDiameter(const juce::ToggleButton& button)
+{
+    return static_cast<bool>(button.getProperties().getWithDefault("smallSequencerLed", false))
+        ? smallSequencerDiameter : diameter;
+}
+
+// Optional smaller compact status LED; radio rings and text anchors stay unchanged.
+inline float compactLedDiameter(const juce::ToggleButton& button)
+{
+    return static_cast<bool>(button.getProperties().getWithDefault("smallCompactLed", false))
+        ? smallSequencerDiameter : diameter;
+}
+
 // The layout cell may include empty space for alignment, but only the visible
 // LED-to-text span is interactive. Keep that span independent of the glow.
 class LedLabelToggle final : public juce::ToggleButton
@@ -35,9 +50,11 @@ public:
             : sequencer ? juce::FontOptions(10.5f, juce::Font::bold) : juce::FontOptions(11.0f));
         const float textWidth = juce::GlyphArrangement::getStringWidth(font, getButtonText());
         const float fixedCentre = compact ? centreX : static_cast<float>(getProperties().getWithDefault("fixedLedCentreX", -1.0f));
-        const float left = fixedCentre >= 0.0f ? fixedCentre - diameter * 0.5f
-            : (static_cast<float>(getWidth()) - diameter - 5.0f - textWidth) * 0.5f;
-        const int textX = juce::roundToInt(left + diameter + 5.0f);
+        const float ledDiameter = compact ? compactLedDiameter(*this) : labelLedDiameter(*this);
+        const float left = fixedCentre >= 0.0f ? fixedCentre - ledDiameter * 0.5f
+            : (static_cast<float>(getWidth()) - ledDiameter - 5.0f - textWidth) * 0.5f;
+        const int textX = juce::roundToInt(compact ? centreX + diameter * 0.5f + 5.0f
+                                                       : left + ledDiameter + 5.0f);
         return x >= static_cast<int>(std::floor(left))
             && x < static_cast<int>(std::ceil(static_cast<float>(textX) + textWidth));
     }
@@ -74,7 +91,9 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
     if (configuredColour.isNotEmpty())
         activeColour = juce::Colour::fromString(configuredColour);
 
-    activeColour = ink(activeColour);
+    // Opt-in for status colours that must match a fixed, non-theme-mapped indicator.
+    if (!static_cast<bool>(button.getProperties().getWithDefault("fixedActiveColour", false)))
+        activeColour = ink(activeColour);
     if (shouldDrawButtonAsHighlighted)
         activeColour = activeColour.brighter(0.10f);
     if (shouldDrawButtonAsDown)
@@ -82,7 +101,8 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
 
     const juce::Font toggleFont(juce::FontOptions(optionFontSize, juce::Font::bold));
     const juce::Point<float> centre(centreX, bounds.getCentreY());
-    const auto ledBounds = juce::Rectangle<float>(diameter, diameter).withCentre(centre);
+    const float ledDiameter = compactLedDiameter(button);
+    const auto ledBounds = juce::Rectangle<float>(ledDiameter, ledDiameter).withCentre(centre);
     if (active && enabled)
     {
         g.setColour(activeColour.withAlpha(0.20f));

@@ -56,8 +56,8 @@ inline const std::array<RoleInfo, count> roles {{
     {"surroundBottom", "Centre gradient bottom", juce::Colour(0xff24292f).darker(0.18f).getARGB()},
     {"mainPanelBackground", "Main control panel backgrounds", 0xff171b20},
     {"sequencerPanelBackground", "Sequencer panel backgrounds", 0xff171b20},
-    {"effectTop", "Right gradient top / colour bar", juce::Colour(0xff1479b8).brighter(0.25f).getARGB()},
-    {"effectBottom", "Right gradient bottom", juce::Colour(0xff1479b8).darker(0.25f).getARGB()}
+    {"effectTop", "Right gradient top / colour bar", 0xff6e3932},
+    {"effectBottom", "Right gradient bottom", juce::Colour(0xff6e3932).darker(0.50f).getARGB()}
 }};
 using Palette = std::array<std::uint32_t, count>;
 inline Palette factoryPalette() noexcept
