@@ -1,0 +1,349 @@
+# Expanse Changelog
+
+## v0.1.61 — 2026-12-07
+
+- Replace the DUCK caption with a vector trace of the supplied duck reference, using transparent body and wing cutouts and the same theme-aware icon colours as THEME. Preserve the existing button bounds, panel state, help and DSP; no resource file required.
+- Reference silhouette comparison and static source/ZIP checks; actual Windows build and host icon appearance remain unverified.
+
+## v0.1.60 — 2026-12-07
+
+- Move FX MODE group up exactly one design pixel (140 to 139), preserving its radio dimensions.
+- Shared stereo-linked wet ducking for Algorithmic, Convolution and Hybrid. Maximum attenuation 0–24 dB, threshold −60–0 dBFS, attack 1–200 ms and release 10–2000 ms. Zero amount bypasses processing exactly once settled; gain recovers smoothly when turned off. Apply after Shape and Hybrid balance, before MIX/OUT; dry detector and internal feedback untouched. No external sidechain.
+- Compact DUCK header view toggle opens four controls and actual applied gain-reduction bar/readout in the left graph panel. Same GUI dimensions, unchanged other knob bounds, full-name strip help, automation, MIDI Learn and sequencer targets 29–32. Static response and IR export exclude live ducking. Strict schema 43.
+- GCC C++17 warning-as-error standalone tests at 44.1/48/96/192 kHz: 576 amount/threshold/attack/release combinations, 800 automation segments, linked gain, exact neutral wet comparison across all ten algorithmic types (1,900,500 sample values), off recovery and reset. Windows build, actual GUI/hover, host routing, listening and CPU unverified.
+
+## v0.1.59 — 2026-12-06
+
+- Refine Granular with four distinct profiles (Classic, Fragment, Scatter, Swarm), fixed tank excitation, independent smoothed low/high feedback gains and HI TIME-dependent absorption. All ten types now expose all fourteen shared controls. The Classic profile uses the refined original design; its sound is intentionally not identical to v0.1.58. Larger preallocated delay/history buffers accommodate longer grain travel.
+- Add saved, automatable, MIDI-learnable Granular SPACE using the existing stepped dropdown, shared owner-first strip help, smooth SPACE transition and unchanged bounds. Enable existing band knobs and response worker for all Granular profiles. State schema 42, no development migration.
+- Standalone GCC C++17 warning-as-error tests at 44.1/48/96/192 kHz: 1,024 representative extreme settings, 160 control endpoint pairs, 96 band/profile/rate combinations, direct/dispatcher equality, switching, response worker, and 3,420,900 matching sample values by hashes for nine other engines. Default impulse energy matched within 1.7 dB across tested rates. Windows build, host GUI/help, subjective sound and CPU unverified; no sanitizer run.
+
+## v0.1.58 — 2026-12-06
+
+- Enable existing LO TIME and HI TIME controls for Cloud (50–200%, neutral 100%) with smoothed low/high feedback losses and HI TIME-dependent absorption bandwidth. Existing Cloud profiles and neutral sound retained. Use existing compact layout, strip help, host automation, MIDI Learn and sequencer metadata. Response worker accounts for extended targets; schema 41 unchanged.
+- Standalone C++17 warning-as-error tests at 44.1/48/96/192 kHz: 96 band/profile/rate settings with monotonic late-band energy changes, 1,024 representative extremes, rapid automation and SPACE switching, direct/dispatcher equality, response worker, and 12,923,400 matching neutral sample values by output hashes. Windows build, host GUI, listening and actual CPU remain unverified; no sanitizer run.
+
+## v0.1.57 — 2026-12-06
+
+- Fix SH TIME and SH REL graphical overlap by separating right-aligned headings and editable values from the 30 px rotary controls. Shared full-name information strip, automation, MIDI Learn, sequencer and enable/visibility rules retained.
+- Add Cloud Classic, Drift, Mist and Space profiles, with distinct geometry, pickup density, modulation, absorption, stereo spread and reflection balance. Classic retains existing default sound; new profiles use the established SPACE transition. State schema 41.
+- Standalone C++17 warning-as-error tests at 44.1/48/96/192 kHz, 1,024 representative extreme settings, rapid profile changes, response worker, exact default output hash comparison across 3,801,000 sample values. Approximate level matching (2.3 dB spread at 192 kHz). Windows build, actual layout, listening and CPU remain unverified; no sanitizer run.
+
+## v0.1.56 — 2026-12-06
+
+- Raise both compact knob rows and FX MODE by two design pixels, align top headings with MIX. Abbreviate SHAPE TIME to SH TIME; right-align both footer headings and their editable values in two stacked lines beside compact rotaries.
+- Add SH REL (Shape Release), independent 10 ms–10 s logarithmic fade duration for Gated, Reverse and Swell; default 100 ms. Natural/Bloom unchanged. Shared automation, MIDI Learn, sequencer target 28 and measured algorithmic response. Strict schema 40.
+- Reduce SPACE change artifacts by fading the active wet tank down, applying the newest profile and resetting history at silence, then fading up. No duplicate network or live geometry sweep, but the old tail is not retained. Existing core reverb algorithms unchanged.
+
+## v0.1.55 — 2026-12-06
+- Match SHAPE dropdown to the sequencer 90 × 20 px compact style, move shared footer controls left with original internal spacing, lower FX MODE group by 2 px. Alphabetise SHAPE help descriptions; preserve shared owner-first strip-only help.
+- Add Shimmer Classic, Ethereal, Luminous and Shadow profiles, with different feedback geometry, tonal decay, diffusion, early/late balance, stereo spread and pitched recirculation. Classic default preserves the prior default output. Integrate SPACE with existing host parameter, MIDI Learn and response worker. Strict schema 39; no backward compatibility.
+- Four-rate standalone C++17 tests: 1,024 representative extremes, sustained rapid profile changes, 3,801,000 matching default-engine sample values by hashes, response worker for four Shimmer profiles. Default impulse energy matched within 0.92 dB at 44.1 kHz, with approximately 3 dB spread at 192 kHz. Windows compilation, actual GUI fit and help, listening and CPU unverified. No new sanitizer tests. Resources excluded.
+
+## v0.1.54 — 2026-12-06
+- Replace SHAPE TIME selector with a logarithmic rotary and editable value, 10 ms–10 s in 1 ms increments, default 1 s. Same footer placement in both edit pages; unchanged IR controls and layout dimensions. Reuse shared dial, drag heading, full strip help and reset handling.
+- Store duration directly in seconds; expose host automation, MIDI Learn and sequencer target 27. Apply sequenced duration at block rate to the shared wet envelope; response measures base setting. Natural bypass and existing envelope arithmetic unchanged; strict state schema 38, no legacy handling. Base-time response changes use the existing throttled preview policy; Natural duration changes do not require rendering. Standalone tests at four sample rates: 240 previous cases (63,533,700 exact gain comparisons), 200 new duration cases, 9,991 millisecond round trips, rapid changes and response worker passed. Windows build/host controls, visual fit and CPU unverified; no new sanitizer run.
+
+## v0.1.53 — 2026-12-06
+
+- Redesign Shimmer with an eight-line diffuse reverb tank and four independent pitch-recirculation paths. Separate the pitched loop from the main decay; four overlapping smooth grain windows per voice and bandwidth-limited pitch input. Fixed excitation, improved size/density, wet-output diffusion, band decay and stereo width.
+- Add contextual SHIFT and SHIM controls, plus LO TIME and HI TIME for Shimmer. Eight-column compact grid only for Shimmer, full shared strip help, saved/automatable/MIDI-learnable controls and sequencer targets 25–26. No new SPACE profiles yet; verify core sound first. State schema 37, no migrations. Other nine core engines, convolution, wet shape and help resolver unchanged. Resources excluded.
+- GCC C++17 strict tests at 44.1/48/96/192 kHz: 1,024 representative extremes, 48 control-change tests, bypass/mono/automation/dispatcher, 16 sustained ASan/UBSan cases, octave-frequency measurements, response worker and 3,420,900 matching other-engine sample values. Windows VST3 compilation, in-host listening/GUI/help and CPU measurements remain unverified.
+
+## v0.1.52 — 2026-12-06
+
+- Replace native tooltip metadata and per-dropdown hover exceptions with shared owner-first strip-only help throughout the main editor and sequencer. Full names and descriptions match headings, body, text and arrows. Preserve dynamic filename/status and target help.
+- Render the information strip at its existing 11.5 px font with natural-width word wrapping, no fitted or horizontally compressed text. Widen the strip within the existing footer.
+- Alphabetise SHAPE in UI and host parameter choices; Natural remains default. Strict schema 36, no legacy conversion. No DSP arithmetic changes. Resources excluded. Windows compilation, actual hover behaviour and text appearance remain unverified.
+
+## v0.1.51 — 2026-12-06
+
+- Replace Non-Linear type with common live wet SHAPE and SHAPE TIME selectors for all ten remaining algorithmic types, Convolution and Hybrid. Natural default is exact bypass; Gated, Reverse, Bloom and Swell use input-triggered gain envelopes and short gain slew, independent of the underlying reverberation. Twelve durations from 0.10 to 10 seconds. No new audio-thread allocations. Retain true IR reversal and edited IR export. Algorithmic response worker includes shaping.
+- Keep both engine layouts and heading typography; add shared selectors in footer and reposition IR-only reversal/status. Saved, host-automatable and MIDI-learnable choices. Remove obsolete NonLinear source/header references; strict schema 35, no legacy code. Resources excluded.
+- Standalone C++17 warning-as-error tests at 44.1/48/96/192 kHz: 240 mode/duration combinations, sustained gate, retrigger, rapid changes, Natural bypass and response worker comparison. Hashes matched across 1,920,000 remaining-core sample values. Windows VST3 compile, host interaction/listening and CPU measurements remain unverified.
+
+## v0.1.50 — 2026-12-06
+
+- Refine Spring with Dub, Guitar, Single Spring and Twin Spring (default) profiles, fixed excitation, frequency-dependent feedback decay, density-controlled recurrence, independent output diffusion and width compensation. These are independent designs rather than measured or emulated tanks.
+- Add contextual SPACE, LO TIME and HI TIME to Spring; integrate into the existing processor, editor and response worker. Strict state schema 34. Preserve other DSP engines, Convolution and GUI geometry. Resources excluded.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: 1,024 representative extremes, ten Spring control endpoints, mono output, profile switching and response worker. Windows build, in-host GUI, listening and CPU measurements remain unverified.
+
+## v0.1.49 — 2026-12-06
+
+- Vintage SPACE contrast only: stronger bandwidth, recurrence spacing, density, diffusion, early/late weighting and stereo differences. Additional two wet allpasses per channel for 1990s, sleeping outside profile or fade. Fixed level trims, unchanged 1980s reference, no new parameters or schema changes. All other DSP and GUI unchanged. Resources excluded.
+- Strict GCC C++17: 1,024 representative extremes at 44.1/48/96/192 kHz, sustained changes, exact dispatcher comparisons, 3,801,000 matching default 1980s sample values, distinct measured response worker profiles. Default impulse-energy spread approximately 0.02 dB at 44.1 kHz, up to 1.18 dB across rates. No new sanitizer or Windows build, listening or CPU measurements.
+
+## v0.1.48 — 2026-12-05
+
+- Refine Vintage: eight classic digital combs with fixed excitation, band-dependent feedback loss, wider SIZE, density-dependent recurrence spacing and output path weighting, separate three-stage wet-output diffusion per channel, compensated WIDTH. Four era-inspired SPACE voicings with distinct input bandwidth, internal modulation and geometry: 1970s, 1980s (default), 1990s, Digital. Fixed approximate level trims; enable LO TIME and HI TIME. SPACE saved and automatable, measured-response integration, strict schema 33. Other ten engines, Convolution and GUI geometry unchanged. Resources excluded.
+- Standalone GCC C++17 strict compilation, 1,024 representative extreme parameter cases at 44.1/48/96/192 kHz, rapid profile and parameter changes, impulse energy/spectral comparisons and response worker; other-engine baseline hashes matched. No Windows build, subjective listening, CPU measurement or new sanitizer tests.
+
+## v0.1.47 — 2026-12-04
+
+- Refine Ambience only: four independent short comb paths with fixed excitation, band-dependent losses, density-dependent recurrence spacing and pickups, four wet-output diffusion stages per channel, stronger DAMP and compensated WIDTH. Add Booth, Natural (default), Reflective and Wide SPACE profiles with level trims and existing SPACE UI and LO TIME/HI TIME controls. Response worker follows selected profile; strict state schema 32, no migration. Existing GUI geometry, ten other core engines and Convolution unchanged. Resources excluded.
+- Standalone GCC C++17 strict compilation, 1,024 representative extreme parameter cases across 44.1/48/96/192 kHz, rapid parameter/profile switching, response worker and matching baseline hashes for other types. Four-profile impulse energy at TIME 0.4 and 2 seconds within 1.2 dB at tested settings; contrast verified numerically. No sanitizer or Windows build, subjective listening or CPU measurement.
+
+## v0.1.46 — 2026-12-04
+
+- Fix MSVC C4458 in requiredHeadingWidth by renaming the local font variable. No change to header rendering. Increase Hall and Chamber SPACE contrast via stronger geometry, absorption, early/late level, density curves and stereo spread differences, with fixed approximate wet-level trims. Keep Concert Hall and Echo Chamber reference configurations, preserve approved Room and Plate and all other DSP. Extend measured-response render allowance for higher high-band ratios. No parameter/schema changes or compatibility code. Resources excluded.
+- GCC C++17 strict standalone compilation; 288 focused extremes and sustained profile switching at 44.1/48/96/192 kHz, additional full 288 cases at 44.1 kHz. Default Hall/Chamber impulse samples match v0.1.45 exactly at 44.1 kHz. Nine profile measurements at identical defaults demonstrate greater spectral and stereo/temporal differences; level calibration within 0.5 dB of default reference at those settings. No sanitizer run or Windows build, host listening or CPU measurements.
+
+## v0.1.45 — 2026-12-04
+
+- Replace the boxed Hybrid chain link with a compact solid green HYBRID MODE LED and label in the same third header row. Match HOST SYNC colour and 10 px radio indicator diameter; preserve compact option font and shared LED-to-text hit testing. Draw a short green connector between the two radio rings only while linked. Keep engine selection, edit layout, automation, state schema, all knobs and DSP unchanged. No compatibility code. Resources excluded.
+- Static source, geometry and ZIP checks; Windows build and host visuals/interaction remain unverified.
+
+## v0.1.44 — 2026-12-04
+
+- Replace Hybrid radio and separate page button with a muted-gold chain link in the former radio row. Two radios select active engine when unlinked and edit branch when linked. Linking preserves current branch, unlinking selects viewed branch. Shared compact algorithmic grid with fixed Hybrid slot identical to the existing convolution position; retain convolution controls and overall dimensions, TYPE/SPACE in algorithmic header and WAV/BLEND/export in convolution header. Remove heading shrink-to-fit and draw fixed-size glyphs with measured caption/marker/gap bounds. PRE-DLY, DIFF, DAMP, ERLY/LT, MD RTE, MD DPTH captions; complete names in help, automation and sequencer. All parameter IDs, numerical metadata, state schema, audio DSP and processor unchanged. No compatibility code. Resources excluded. Plate voicing contrast remains a separate next stage.
+- Static source, geometry, metadata and archive checks; standalone Plate impulse measurements confirm only moderate differences at identical default controls. Windows JUCE build, host layout and interaction, listening and CPU remain unverified.
+
+## v0.1.43 — 2026-12-04
+
+- Refine Plate only, retaining its coupled two-branch recirculating tank. Fixed excitation independent of TIME, integral settled feedback delays, nominal loop-length frequency-dependent losses, independent LO TIME and HI TIME, density-controlled coupling, recurrence spacing and pickup count, two wet-output allpasses per channel, stronger DAMP and compensated WIDTH. Five saved/automatable SPACE voicings (Bright, Classic default, Dark, Metallic, Smooth) with geometry, scattering, absorption and approximate wet level trims. Same SPACE selector bounds and fourteen-control layout as other refined algorithms, including Hybrid; response worker accounts for selected Plate profile and extended band duration. Strict state schema 31. Other ten core engine headers, Convolution and sequencer unchanged. No compatibility paths. Resources excluded.
+- Standalone GCC C++17 -Wall -Wextra -Werror at 44.1/48/96/192 kHz: 640 representative extreme parameter cases, control endpoint and distinct voicing measurements, long/short TIME energy, exact direct/dispatcher comparisons, matching hashes for 1,900,500 other-engine sample values versus v0.1.42. Focused band-limited burst tests and ASan/UBSan rapid profile/parameter tests passed at all four rates. Response worker and ZIP integrity verified. Windows JUCE build, actual GUI, subjective sound and CPU remain unverified.
+
+## v0.1.42 — 2026-12-04
+
+- Expand PRE-DELAY to 500 ms across all eleven algorithmic types, including Hybrid algorithmic branch. Rename DAMPING to DAMP in GUI, automation and sequencer display. Refine Chamber with fixed excitation, six-line Householder scattering, band decay, output diffusion and four acoustic spaces (Cave, Echo Chamber, Small Chamber, Tunnel). Extend LO TIME and HI TIME to Chamber. Strict schema 30, no migration. Convolution and existing panel dimensions unchanged.
+- Standalone C++17 GCC -Wall -Wextra -Werror tests at 44.1/48/96/192 kHz: 44 maximum-pre-delay tests, 1,024 representative Chamber extremes, 16 distinct-profile comparisons, ten control endpoint comparisons per rate, direct/dispatcher agreement and response worker passed. Matching output hashes across 7,982,100 sample values for the ten other engines at 0, 20 and 250 ms against v0.1.41. No sanitizer run this version; Windows build, PHI GUI, listening and CPU remain unverified. Resources excluded.
+
+## v0.1.41 — 2026-12-04
+
+- Refine Hall: fixed excitation, sixteen feedback lines with band-calibrated decay, output diffusion, density-dependent spacing and scattering, stronger damping and compensated WIDTH. Five independent SPACE profiles; reuse contextual Room layout, LO TIME and HI TIME, response worker. Strict schema 29, no migration. Room, nine other engines and convolution unchanged. Document planned common ducking controls and gain-reduction gauge in AGENTS.md; ducking not yet implemented.
+- Standalone C++17 GCC -Wall -Wextra -Werror at 44.1/48/96/192 kHz: 320 representative extreme cases, five distinct space responses, core-control endpoints, low/high band burst energy, direct/dispatcher equality, switching and response worker passed. Matching output hashes for 2,280,600 sample values across ten other types and six Room spaces against v0.1.40. Windows JUCE build, PHI GUI/listening, host MIDI/automation and actual CPU remain unverified. Resources excluded.
+
+## v0.1.40 — 2026-12-04
+
+- Restore Convolution BITS to 4–24 bits plus distinct OFF at 25 (default); both existing IR and LIVE quantisers use the extended range. Add Room-only LO TIME and HI TIME (50–200%, 100% neutral) scaling the low/high feedback decay targets, capped at 30 seconds per band. HI TIME remains relative to DAMPING and SPACE; existing damping shelf crossover and smoothing retained. No new per-sample DSP, no output EQ substitution. Response worker accommodates extended decay while retaining the 35-second graph. Contextual seventh knob column for Room, narrower Hybrid Room knobs, unchanged editor dimensions and other type layouts. Both new controls saved, automatable, MIDI-learnable and sequencer targets 23/24. Strict schema 28; no migration. Existing ten other reverb engines, common tone/modulation and convolution kernel architecture unchanged.
+- GCC C++17 -Wall -Wextra -Werror: matching hashes for 3,370,220 neutral-band sample values against v0.1.39; band-limited burst comparisons, 384 extreme Room cases, parameter automation at 44.1/48/96/192 kHz, response worker and all 4–24 bit settings plus OFF in IR and LIVE at 48 kHz passed. ASan/UBSan passed at 44.1 kHz; 192 kHz sanitizer timed out after band-energy checks. Windows JUCE build, PHI GUI/listening, host automation/MIDI and CPU remain unverified. Resources excluded.
+
+## v0.1.39 — 2026-12-04
+
+- Add common MOD RATE (0.05–5 Hz) and MOD DEPTH (0–100%, zero Off) controls. Stereo wet-only modulated micro-delays after the common tone filters, outside feedback, up to 4 ms excursion and 8 ms total delay; rate-dependent excursion limit, interpolated sine table, cubic interpolation except for sub-sample delay, 100 ms ramps, linked timing at WIDTH zero. Preallocated history; depth zero bypasses exactly and suspends history/LFO. Existing eleven algorithms and convolution unchanged. New parameters saved, host-automatable, MIDI-learnable and sequencer targets 21/22. Six full-size knob columns with rate/depth at right; GUI dimensions, Hybrid/TYPE/SPACE column, 32 steps and 16 slots unchanged. Response worker includes deterministic initial-phase modulation. Randomise still affects eight core controls. Strict state schema 27; no compatibility code.
+- Standalone C++17 GCC -Wall -Wextra -Werror: matching output hashes for 3,370,220 sample values against v0.1.38 at depth zero, including all eleven engines, six Room spaces, tone changes and switching. Four sample rates (44.1, 48, 96, 192 kHz), 144 rate/depth/width combinations, rate differentiation, rapid automation, exact bypass after ramp, mono timing, reset/silence, active modulation of all eleven types and six spaces, interrupted switching and response worker passed. ASan/UBSan tests passed at all four rates (192 kHz rerun separately after combined run timed out). Full Windows JUCE build, PHI GUI/listening, host automation/MIDI and actual CPU remain unverified. Resources excluded.
+
+## v0.1.38 — 2026-12-04
+
+- Continue from user-approved v0.1.37 Room. Add common algorithmic wet-only LO CUT and HI CUT, second-order Butterworth TPT filters outside feedback. Neutral Off endpoints, 25 ms ramps, cached coefficients when stationary, reset/sleep, no audio-thread allocation. Apply after algorithmic engine crossfade, including Hybrid algorithmic branch; convolution and all eleven core algorithms unchanged. Five full-size control columns in existing panel, no change to GUI dimensions, separate Hybrid/SPACE column. New parameters saved, automatable, MIDI-learnable and sequencer targets 19/20; 32 steps/16 slots unchanged. Response worker includes filters. Randomise still affects only eight core controls. Strict state schema 26; no migration.
+- C++17 standalone tests with -Wall -Wextra -Werror: four sample rates, identical output hashes over 4,391,422 sample values against v0.1.37 with filters off (eleven engines, six Room spaces, control changes and switching), measured -3.01 dB at cutoffs, rejection and passband checks, rapid automation ramps, exact bypass after ramp, reset/silence and all six Room spaces at extreme cutoffs. Filtered response worker at 48 kHz passed. ASan/UBSan same focused tests passed at all four rates. Windows JUCE build, PHI GUI/listening, MIDI/automation and actual CPU remain unverified. Resources excluded.
+
+## v0.1.37 — 2026-12-04
+
+- Room only: improve the audible range of DIFFUSION and DENSITY following listening feedback. Move four allpass stages per channel to the wet output, with direct/scattered blend outside the feedback loop. Density changes early tap weights, injection, scattering and recurrence spacing; recalculate feedback gains using actual loop lengths. Preallocate increased delay storage. Preserve v0.1.36 damping, width and space profiles, GUI, state schema and other engines. No legacy paths. Document that diffusion is best judged on transient sources and can mask density.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: 768 representative extreme-setting cases, four control endpoint measurements, all six space responses, direct/dispatcher equality during settings changes; focused ASan/UBSan 72 cases plus endpoint/dispatcher tests passed at all four rates. Additional impulse tests at four settings of the other control: at 44.1 kHz with density 75%, diffusion 100% reduces the peak by about 14 dB compared with zero, without changing total measured stereo impulse energy materially. Density at zero diffusion shows sparse recurrences versus a continuous response at maximum. Actual Windows build, listening and CPU remain unverified. Resources excluded.
+
+## v0.1.36 — 2026-12-04
+
+- Room quality refinement after user listening feedback. Fix reported MSVC C4244 in ExpanseRoom.h by explicitly converting delay samples to float. Increase diffusion to four stages per channel and blend direct/scattered excitation. Density varies excitation from two longest paths to all eight, with independent feedback scattering and normalized input weights. Strengthen frequency-dependent damping and wet tone shaping. Enhance stereo width above 100% with compensation. Retune all six space profiles for contrasting geometry, absorption, reflection balance and approximate wet level calibration. No additional controls, schema changes, GUI changes or compatibility paths. Other algorithmic engines and convolution unchanged.
+- Standalone C++17 build with GCC -Wall -Wextra -Werror; four sample rates (44.1, 48, 96, 192 kHz), 768 representative extreme cases, four control endpoint measurements and six space responses per rate, dispatcher equality during settings and space changes. ASan/UBSan focused sweep passed at 44.1, 48 and 96 kHz; 192 kHz timed out. Full Windows build, warning-free MSVC confirmation, subjective sound and CPU remain unverified. Resources excluded.
+
+## v0.1.35 — 2026-12-04
+
+- Rename algorithmic DECAY to TIME throughout parameter metadata, host ID and sequencer target captions; keep DECAY display name. Add saved/automatable Room SPACE selector and six acoustic profiles with different geometry, absorption, early reflections and diffusion. Standard retains v0.1.34 Room. Smooth profile changes, preallocate sufficient delay capacity, measure selected profile in response worker. Preserve other DSP, IR controls, GUI dimensions and sequencer target count. Strict state schema 25. Update AGENTS.md roadmap. Resources excluded.
+- Standalone C++17: four sample rates (44.1, 48, 96, 192 kHz), 380,100 exact Standard baseline sample comparisons, 384 extreme profile/parameter cases, distinct response checks for every profile pair, profile transitions, dispatcher equality and selected-space response worker. Focused 24-case ASan/UBSan passed. Windows JUCE build, GUI, recall, CPU and listening remain unverified.
+
+## v0.1.34 — 2026-12-04
+
+- Pause new types to improve existing sound and control behaviour. Room only: constant excitation independent of DECAY, delay-duration-scaled high-band loss relative to low-band RT60, integral feedback reads at rest and smoothed size movement, SIZE range 0.25–1.75. Original topology, DIFFUSION and DENSITY retained for this iteration. Other engines, convolution, GUI, parameter and state schema unchanged. Expanded AGENTS.md into a maintained product roadmap and handover. No migration code.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: all eight controls, 1,024 extreme combinations (0.5 s each), impulse energy and decay measurements versus v0.1.33, damping spectral comparison, 12-second sustained sine and parameter transitions. At 44.1 kHz, total wet impulse energy (EARLY/LATE 100%, DAMPING 50%) rises about 10.1 dB between DECAY 0.5 and 8 s instead of falling about 6.8 dB. Long settings can now be considerably louder. Subjective sound, Windows build and PHI CPU remain unverified. Resources excluded.
+
+## v0.1.33 — 2026-12-04
+
+- Add independent Granular reverb: a four-line damped scattering tank feeds eight overlapping stereo grains with latched randomised positions, variable playback rates, occasional reverse playback and smooth windows. Granular pickup remains outside the feedback loop. All eight common controls apply; DIFFUSION adjusts grain duration and scatter, DENSITY adds a second grain pair per channel, and SIZE adjusts timing. Preallocated history, conditional coefficient updates and inactive engine suspension. Alphabetical TYPE list, Room default and strict state schema 24; no compatibility code. Existing DSP, GUI and convolution unchanged.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz passed: all eight control changes, 1,024 extreme settings (0.25 s each), late-energy decay comparison, mono width, reset/silence, eleven direct/dispatcher comparisons, interrupted type transitions and sleep. Focused ASan/UBSan tests (64 extreme settings plus the other checks) passed. Measured response worker verified at 48 kHz. Source comparison, build requirements and ZIP integrity checked. Windows JUCE build, actual sound quality, GUI and PHI CPU remain unverified. Resources excluded.
+
+## v0.1.32 — 2026-12-04
+
+- Add independent Cloud reverb with two long cross-coupled recirculating diffusion loops, twelve moving stereo pickup taps outside feedback, cascaded allpasses and six early taps. All eight existing controls apply. Preallocated buffers, conditional coefficient updates and inactive-engine suspension retained. Alphabetical TYPE list, Room default and strict state schema 23; no compatibility paths. Existing DSP and GUI unchanged.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz passed: all eight controls, 1,024 extreme combinations (0.25 s each), long-versus-short late energy, mono width, reset/silence, ten direct/dispatcher comparisons and interrupted transitions. Focused ASan/UBSan tests (64 extreme combinations plus other checks) passed. Response worker passed at 48 kHz. Source comparison, build requirements and ZIP integrity checked. Windows JUCE build, listening, GUI and PHI CPU measurements remain unverified. Resources excluded.
+
+## v0.1.31 — 2026-12-04
+
+- Add independent Shimmer reverb with a four-line scattering feedback network, dual-head octave-up pitch shifting in each feedback path, two-stage upper-band filtering, three input allpass diffusers per channel and four early taps. The initial octave and shifted-signal blend are fixed; all eight shared controls apply. Preallocate all buffers; no per-sample allocation or transcendental functions. Inactive engines remain suspended except during type transitions. Keep alphabetical TYPE ordering and Room default. Strict state schema 22; no development migrations or compatibility paths.
+- Add editor-local mouse-wheel decay graph vertical zoom from a 60 dB range down to 15 dB, including both Hybrid pages where decay is displayed. Preserve the logarithmic time axis, waveform mode, measured response and audio path. Update the dB labels and interpolate the curve crossing at the lower edge. Zoom does not trigger a new worker calculation or change state/presets.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: all eight control changes, 1,024 extreme parameter combinations (one-third second each), mono width, silence/reset, longer-decay energy, 220 Hz tone burst with measurable 440 Hz and 880 Hz components, nine direct/dispatcher comparisons and interrupted transitions. Focused ASan/UBSan tests (64 extreme combinations plus the other checks) passed; response worker verified at 48 kHz. Static source, graph range/geometry and ZIP checks passed. Full Windows build, mouse wheel interaction, visual and listening checks and PHI CPU remain unverified. Resources excluded.
+
+## v0.1.30 — 2026-12-04
+
+- Add independent Non-Linear gated reverb: three stereo input diffusion stages per channel, four damped feedback combs, separate early reflections and a retriggerable hold/release envelope. DECAY sets the gate duration following quiet input; continuous excitation keeps it open. The tank sleeps after the gate shuts, with logical reset and preallocated buffers. All eight common controls, type transitions and the measured response worker are supported. Add Non-Linear alphabetically; Room stays the default. Strict state schema 21, no legacy paths.
+- Change IR captions LOW CUT to LO CUT and HIGH EQ to HI EQ. Preserve full parameter names, order, units, font and grid. Compact the Hybrid page switch from 122 × 24 px to measured caption width plus 16 px, height 20 px, centred in its original position. Render its existing 9 px bold caption without fitting or compression.
+- Standalone C++17 tests passed at 44.1, 48, 96 and 192 kHz: all eight control differences, 1,024 extreme combinations (0.4 s each), gated tail duration, retriggering, mono width, silence/reset, seven previous direct/dispatcher comparisons and interrupted transitions. Measured response worker passed at 48 kHz. Focused ASan/UBSan runs (64 extreme combinations plus control, gate and switching tests) passed. Full Windows JUCE compilation, GUI, listening and CPU remain unverified. Resources excluded.
+
+## v0.1.29 — 2026-12-04
+
+- Add independent Spring reverb with three dispersive recirculating waveguides, eight cascaded allpass stages per waveguide, damping, stereo pickup mix and four early taps. This approximates spring propagation; it is not a measured physical tank model. All eight shared controls and the existing type crossfade and response worker support Spring. Retain alphabetical TYPE list and Room default; strict state schema 20, no migrations or legacy fallback.
+- Reorder the shared Convolution and Hybrid/Convolution IR grid exactly as requested: START, ATTACK, CHORUS, RATE, DRIVE, PITCH, LO-FI, LOW CUT, HIGH EQ; LENGTH, RELEASE, CURVE, DEPTH, WIDTH, STRETCH, BITS, HI CUT, LO EQ. Keep HYBRID and FX MODE in column one. Remove individual heading font reduction; use uniform 10.5 px bold, zero border and no horizontal font compression. Preserve panel dimensions and all other controls.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz passed: all eight Spring controls, 1,024 extreme combinations, distinct response from the six existing types, exact direct/dispatcher comparisons, longer-decay late energy, interrupted transitions and sleep. Focused ASan/UBSan sweeps (64 extreme cases) passed. Full Windows build, actual host typography, listening, convolution and CPU measurements remain unverified. Resources excluded.
+
+## v0.1.28 — 2026-12-04
+
+- Use a single ten-column layout for both Convolution and Hybrid Convolution, with identical positions for the 18 IR rotaries, REVERSE, IR status and FX MODE. Reserve the first upper slot for the Hybrid-only balance knob; stack the standard FX MODE heading and radio LEDs underneath. Preserve the Hybrid page switch, overall dimensions, DSP, parameters, state schema and shared controls. No compatibility paths.
+- Static source and geometry checks; Windows compilation and actual host layout remain unverified. Resources excluded.
+
+## v0.1.27 — 2026-12-04
+
+- Consolidate all 18 IR editing rotaries into a centred two-row grid using sequencer-sized rotary geometry. Place REVERSE, FX MODE and IR status in the footer; remove the Convolution page switch and obsolete modulation-page state. Hybrid retains a two-page Algorithmic/Convolution switch and an extra compact balance column on its IR page. Preserve header, main panel dimensions, zoom, sequencer, DSP and strict state schema 19. No compatibility paths or new parameters.
+- Static source and geometry checks; Windows compilation and actual host legibility/layout remain unverified. Resources excluded.
+
+## v0.1.26 — 2026-12-04
+
+- Add independent Vintage algorithmic reverb with bandwidth-limited excitation, two stereo input diffuser stages, eight modulated damped comb paths, output diffusion and eight early taps. All eight existing controls, response worker and type transitions support Vintage. Unselected engines remain suspended. Sort the shared host and GUI type list alphabetically; Room remains default. Increment strict development state schema to 19; no migration or compatibility paths.
+- Move ENGINE radios, BLEND and WAV A/B/export group left; shorten filenames from 151 to 127 px, retaining the original font, 17 px buttons, 112 px TYPE and preset widths. Reserve 43 px between IR export and presets. Move standalone Algorithmic TYPE beside engine radios, retaining Hybrid TYPE in its existing contextual panel. Limit only oversized visible logos to 194 px. Replace the IR display cycling button with two side-by-side shared radio LEDs, centre the waveform legend using measured glyph widths.
+- Standalone C++17 tests passed at 44.1, 48, 96 and 192 kHz: 32 control-impact checks, 256 extreme combinations per rate, distinct responses, exact dispatcher comparisons to all six direct engines, interrupted transitions and monotonic decay measurements. Full sanitizer sweep passed at 44.1 and 48 kHz before timing out; focused 16-combination sweeps and other checks passed at 96 and 192 kHz. Windows JUCE compilation, actual host layout, sound and CPU measurements remain unverified. Resources excluded.
+
+## v0.1.25 — 2026-12-04
+
+- Add parallel Hybrid engine, smoothed saved HYBRID balance and endpoint suspension, with algorithmic-only operation when no usable IR exists. Preserve existing DSP engines and IR worker; retain fade-through-dry switching. Cycle contextual algorithmic/IR pages and display the selected branch response. Move BLEND left of WAV A/B, remove ENGINE heading, preserve all filename/button/preset widths. Increment strict development state schema to 18. Extracted audio-routing C++17 test with real algorithmic DSP and mocked convolution passed stereo/mono, all four gate modes (fixed gate value), oversized blocks, parallel blend, endpoint sleep, switching, missing IR, replacement and bypass under ASan/UBSan. Static geometry and unchanged-source checks passed. Full Windows JUCE compilation, actual convolution/hybrid listening, GUI and CPU measurements remain unverified.
+
+## v0.1.24 — 2026-12-04
+
+- Use dark teal (#34534E) and gold (#D2BF70) as the factory original and edited waveform colours, respectively; both remain independently editable. Preserve the strict current theme format and existing user palettes.
+- Move ENGINE radios and WAV A/B rows left; retain 151 px filename fields and 17 px square file buttons. Move export to a 26 px square header floppy-disc button using the existing icon renderer, and BLEND to a 30 px header rotary with exact percentage in the information strip. Preserve TYPE and preset widths; constrain only oversized visible artwork to 210 px to avoid overlap. Keep the ENGINE heading until Hybrid is implemented. No DSP or schema changes; Resources excluded.
+- Static layout and source-diff checks and ZIP integrity passed. Windows compilation, actual host appearance, theme reset and header controls remain unverified.
+
+## v0.1.23 — 2026-12-04
+
+- Add EXPORT WAV in the Convolution panel. Render the settled edited composite on demand from worker-owned cached sources, at the prepared source rate, before convolution normalisation. Export 32-bit IEEE float mono/stereo WAV; excludes LIVE effects, MIX and OUT. Refuse existing destinations; no extra persistent audio buffer, realtime I/O, parameter or state changes. Resources excluded.
+- Standalone C++17 ASan/UBSan: 48 WAV writes and readbacks at six sample rates, 186,102 exact float samples (including values beyond ±1), and three invalid-input/write-failure checks. Static source-scope and build-file checks passed. Full Windows JUCE compilation, worker/file-dialog integration, export/reimport in PHI and CPU remain unverified.
+
+## v0.1.22 — 2026-12-04
+
+- Move IR file selection into two compact header rows with four identical 17 × 17 px A/B/X buttons. Independent slot clearing uses the existing selection path. Single-line fixed-font filename fields show ellipses and full names on hover. Replace ENGINE dropdown with shared radio LEDs, retaining the existing parameter and choices. Align the visible logo left edge to the main panel at x=18, preserving the existing fitted scale and zoom hit area. Preserve TYPE and preset widths, display modes, DSP, state schema and theme format. Resources excluded.
+- Static source and layout checks only; Windows JUCE build, actual artwork alignment, host font rendering, file clearing and GUI behaviour remain to be verified.
+
+## v0.1.21 — 2026-12-04
+
+- Add dual WAV slots and BLEND before shared IR editing; one convolution engine processes the composite. Worker-only cached source resampling and blend, single-source endpoints, common original/edited waveform display. Both paths and blend saved; schema 17 with no migration. Existing DSP and theme format unchanged.
+
+- Standalone C++17 ASan/UBSan: 1,920 blend cases, 1,536 existing editing comparisons (851,280 exact samples), 15 cross-rate resampling tests. Windows JUCE compilation, worker integration, playback/recall, GUI and host CPU remain unverified.
+
+## v0.1.20 — 2026-12-04
+
+- Add START and CURVE to IR shape controls. Crop before transforms; apply fade curvature after transforms. Expand shape page to six columns; retain existing FX page. State schema 16 only. No compatibility paths.
+
+## v0.1.19 — 2026-12-04
+
+- Remove the old-theme missing-role fallback; require all 42 current XML colour roles. Clarify the permanent no-backward-compatibility rule in AGENTS.md. No audio, GUI drawing or parameter changes. Correct README waveform instructions and restore the v0.1.17 changelog heading. Restore Windows CRLF in the build script.
+
+## v0.1.18 — 2026-12-04
+- Replaced the separate edited/original waveform pages with a single overlaid waveform view.
+- Added independent theme colours for the edited and original IR waveforms.
+- Made theme loading backward-compatible when new waveform colour roles are absent in older XML themes.
+
+## v0.1.17 — 2026-12-04
+
+- Add a Convolution-only display selector for decay, edited waveform and original waveform. Peak-preserving compact mono/stereo summaries are generated on the existing worker, with original data cached per decoded WAV and no audio-thread work. Use shared linear time and common vertical peak scaling for direct original/edited comparison. The edited view is before convolution normalisation; LIVE effects are not shown. No DSP or parameter changes; retain state schema 15.
+- Standalone C++17 ASan/UBSan waveform tests passed 96 mono/stereo cases (six rates, single-sample through long buffers), peak preservation, silence, and invalid/empty inputs. Full Windows JUCE compilation and host GUI/CPU verification remain pending.
+
+## v0.1.16 — 2026-12-03
+
+- Focus BITS on real 4–8 bit settings and an explicit OFF bypass; use consistent GUI/host text, default, IR worker signature and live bypass. LIVE quantisation reserves 6 dB of virtual converter headroom for larger steps relative to the adaptive wet signal; fixed IR quantisation remains unchanged at the retained bit counts. No changes to DRIVE, LO-FI, chorus, partitioning or algorithmic DSP. Increment development schema to 15.
+- Standalone C++17 and ASan/UBSan: 210 cases at 8, 44.1, 48, 96, 192 and 384 kHz, including progressively larger live quantisation residuals, exact DRIVE/LO-FI output with BITS off, bypass/sleep, silence, and fixed IR checks. Actual Windows build and host audibility remain unverified.
+
+## v0.1.15 — 2026-12-03
+
+- Extend existing IR/LIVE chorus selector to FX MODE, covering DRIVE, BITS and LO-FI as well as chorus. LIVE remains the default; IR retains the previous baked effects. Apply live character after convolution and live chorus, before MIX/OUT. Use adaptive peak-relative soft saturation and quantisation and sample hold down to 1.5 kHz, with neutral bypass, smoothed engagement and no audio-thread allocation. Exclude live character settings from kernel signatures and prevent double character processing while a baked kernel is replaced. Existing IR editing, partitioning and algorithmic DSP unchanged. Increment schema to 14.
+- Standalone C++17 and ASan/UBSan tests passed at 8, 44.1, 48, 96, 192 and 384 kHz: 216 control-impact and combination cases, quiet-signal response, gain-independent residual checks, silence, stereo symmetry, neutral sleep and kernel signature assertions. Windows JUCE build, actual host listening, GUI, recall and CPU remain unverified.
+
+## v0.1.14 — 2026-12-03
+
+- Add offline IR character controls DRIVE (0–100%, peak-relative soft saturation), BITS (4–24 bit-equivalent, 24 bypass) and LO-FI (0–100%, block-average sample-and-hold towards 2 kHz). They occupy the free second-row positions on MOD / FX (formerly MOD / STEREO), retain the existing chorus mode selector, and use the existing saved, automatable and MIDI-learnable parameter path. No rapid sequencer targets or continuous character DSP; render after tone and fixed modulation and before the final envelope. Neutral settings bypass exactly.
+- Preserve original WAV, convolution partitioning, live chorus, all algorithmic engines and shared sequencer. Increment schema to 13 and update build/version/README; Resources excluded.
+- Standalone C++17 tests at 8, 44.1, 48, 96, 192 and 384 kHz: 1,283,290 exact neutral comparisons against v0.1.13 including prior transforms, 36 waveform-impact checks, 576 extreme/short-response cases, stereo symmetry, silence, isolated impulses, kernel-signature and invalid-value checks. ASan/UBSan passed; static source, geometry, build requirements and ZIP integrity checked. Windows JUCE compilation, convolution listening, GUI, preset recall and actual CPU measurements remain unverified.
+
+## v0.1.13 — 2026-12-03
+
+- Add saved, automatable IR / LIVE chorus mode using the shared compact amber radio renderer. LIVE is default and processes the wet convolution output with two modulated voices per channel; IR mode bakes a stronger two-voice texture into the response. Width remains an IR edit before live processing. Graph remains an edited-IR measurement, not a live chorus analyser.
+- Smooth live amount/rate/depth, preallocate delay storage, suspend after zero-amount fade, clear history logically when bypassing or replacing kernels. Exclude live-only adjustments from the worker kernel-change signature; avoid double chorus while a baked kernel is being replaced. Preserve the existing partitioning configuration and all algorithmic DSP.
+- Increment schema to 12 and update version/build/documentation. Standalone tests at 8, 44.1, 48, 96, 192 and 384 kHz: 177,583 exact neutral/live kernel comparisons, 54 live parameter combinations, rate/depth differences, stereo and bypass tests; ASan/UBSan passed. Mock worker verifies no rebuild for live changes, baked/clean transitions, cached WAV reads, partition selection and suspension. Windows compilation, actual audibility, GUI, recall and CPU remain unverified. Resources excluded.
+
+## v0.1.12 — 2026-12-03
+
+- Use zero-latency non-uniform JUCE convolution partitioning for long IRs; short IRs retain uniform partitioning. No IR truncation, resampling-quality changes or latency tradeoff for this optimisation. Actual CPU savings require PHI testing.
+- Add offline CHORUS, RATE, DEPTH and WIDTH controls on a contextual MOD / STEREO page, retaining the shape/tone controls and REVERSE LED. Mono IRs can become stereo with chorus; neutral controls preserve the prior edited IR. Final envelope applies to both channels.
+- Update version, schema, build checks and documentation; Resources excluded. Standalone C++17 and ASan/UBSan tests at 8, 44.1, 48, 96, 192 and 384 kHz: 1,542,808 exact neutral comparisons, 24 control-impact checks, 96 extreme cases plus short IR tests. Mocked worker verifies long/short partition selection, cached reads, replacement and suspension. Full JUCE/Windows build, actual convolution equivalence and CPU, listening, host GUI and recall remain unverified.
+
+## v0.1.11 — 2026-12-03
+
+- Add non-destructive LOW CUT (20–2000 Hz), HIGH CUT (1–20 kHz), LOW EQ and HIGH EQ (±12 dB) to convolution. Second-order cuts and broad 250 Hz / 4 kHz shelves are processed on the worker before the final envelope, with neutral settings bypassed exactly. High-frequency limits respect the source sample rate.
+- Replace the REVERSE rotary with a labelled amber on/off LED, using the existing parameter ID, automation, MIDI Learn and preset binding. Nine rotaries plus one toggle in the existing five-column layout. Document binary control styling in AGENTS.md.
+- Update version, state schema, build checks and README. Resources excluded. Standalone tests at six WAV rates: 2,059,792 exact neutral sample comparisons, 72 frequency response checks, 96 extreme cases. Actual Windows JUCE/VST3 build, host GUI and convolution audio, preset recall and CPU remain unverified.
+
+## v0.1.10 — 2026-12-03
+
+- Add saved PITCH (−12 to +12 st), STRETCH (50–200%) and REVERSE (Off/On) controls to convolution. PITCH uses band-limited windowed-sinc resampling and changes duration; STRETCH uses stereo-linked waveform-similarity overlap-add with approximate pitch preservation (very short signals fall back to sinc resize). Reverse before envelope; LENGTH crops first. Defaults retain v0.1.9 output exactly. Reject transformed IRs over 30 seconds, retaining the previous valid kernel when possible.
+- Use the existing cached-source worker and stable-poll coalescing; no new audio-thread processing, allocation or rapid sequencer targets. Six IR knobs in two rows, file details in the first column; correct units, automation, MIDI Learn and reset behavior through shared helpers. All five algorithmic engines and sequencer unchanged.
+- Update state schema to 9, build/version, README and required header check. Resources excluded. Standalone C++17 tests at 8, 44.1, 48, 96, 192 and 384 kHz: 5,147,552 exact neutral envelope comparisons, 1,080 transform cases, stereo coherence, exact reverse, duration, sine frequency and anti-alias attenuation tests; ASan/UBSan and mocked JUCE worker/cache tests passed. Full Windows JUCE/VST3 compilation, real convolution audio, transient quality, host GUI, preset recall and CPU remain unverified.
+
+## v0.1.9 — 2026-12-03
+
+- Add saved LENGTH, ATTACK and RELEASE controls for convolution. Retain an immutable decoded WAV on the worker, apply cropped duration and stereo-linked envelope to a copy, and measure the edited response. Default 100/0/0 leaves source samples unchanged. Shorten with a short end fade. Controls support host automation and MIDI Learn; rapid sequencer modulation intentionally excluded.
+- Coalesce edits after stable parameter polling, retain current kernel during preparation, and fade through dry only for replacement. Discard superseded edits, retire kernels off the audio thread, preserve original file, and retain the previous valid IR if a later edit fails. Update display for each published revision.
+- Update state schema to 8, version, build requirements and documentation. Resources excluded. Existing algorithmic engines and sequencer unchanged. Standalone envelope tests at 8, 44.1, 48, 96, 192 and 384 kHz (3,089,078 neutral sample comparisons and 1,890 envelope cases), ASan/UBSan, mock-JUCE worker lifecycle/cache tests, static layout and ZIP checks passed. Full JUCE/Windows build, actual convolution audio, preset recall, host GUI and CPU remain unverified.
+
+## v0.1.8 — 2026-12-03
+
+- Change shared theme extension to `.xml` for Load, Save and Save As; existing XML contents, default Settings/Theme.xml and overwrite confirmation unchanged. Rename compatible old `.theme` files manually. Update AGENTS.md.
+- Add saved/automatable ENGINE choice and initial JUCE partitioned convolution playback with async WAV chooser, mono/stereo validation, a 30-second initial limit, source decay display, non-destructive loading, relative portable IR paths, and preset/host recall. Invalid/missing IRs pass dry. Prepare and retire convolution kernels off the audio thread; preallocate audio scratch, preserve sample gate and mix smoothing, and fade through dry for engine changes. Algorithmic DSP headers unchanged. IR editing remains future work.
+- Update state schema to 7, build/version, README and required header check. Resources excluded. Standalone impulse output comparison of all five unchanged algorithmic engines at 44.1, 48, 96 and 192 kHz and static source/build/theme checks passed. Full JUCE/Windows build, convolution output, preset recall, host GUI and CPU remain unverified in this environment.
+
+## v0.1.7 — 2026-12-03
+
+- Add independent Ambience DSP: four short uncoupled damped combs, two stereo output diffusion stages per channel, ten compact early taps and density-controlled weighting. All eight shared parameters apply. Full DECAY range remains available; short settings suit compact ambience.
+- Add Ambience to TYPE, host parameter choices, selected-engine processing and measured response. Preserve the 30 ms type transition and inactive-engine suspension. Preallocate buffers and cache coefficient calculations; Room, Hall, Chamber and Plate DSP unchanged.
+- Increment state schema to 6 without legacy migration. Update CMake, build requirements, README and version; Resources excluded.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: all eight controls effective, selected-engine sample-exact comparisons, distinct impulse response, width zero mono, 256 finite extreme combinations per rate (0.5 s), interrupted switches and sleep/wake, measured decay extension at 0.5/2/8 s. Focused ASan/UBSan switching tests passed at all four rates; the longer sanitizer sweep timed out after passing the first three rates. Windows JUCE compilation, host listening/GUI, automation and actual CPU measurements remain unverified.
+
+## v0.1.6 — 2026-12-03
+
+- Add independent Plate DSP: two coupled recirculating tank branches, two in-loop allpasses per branch, two input diffusion stages per channel, distributed stereo output taps and eight short early taps. All eight shared controls apply; plate character is algorithmic, not a measured physical plate model.
+- Extend TYPE and the measured response worker to Plate, retaining the 30 ms interrupted-crossfade support and inactive-engine suspension. Preallocate all buffers and cache coefficients. Preserve Room, Hall and Chamber DSP byte-for-byte, shared GUI and sequencer.
+- Update state schema to 5 without legacy migration; add Plate header to CMake and build requirements. Resources excluded.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: all eight controls effective, Plate distinct from the existing engines, selected-engine sample-exact comparison, 256 finite extreme combinations per rate (0.5 s), zero-width mono, interrupted type switching and sleep, monotonic decay graph with 0.5/2/8 s settings. ASan/UBSan passed a shorter 0.1 s extreme sweep and switching/control tests. Windows JUCE compilation, host listening, visual and CPU tests remain unverified.
+
+## v0.1.5 — 2026-12-03
+
+- Add independent Chamber DSP: six-line feedback delay network with density-controlled Householder scattering, three input allpass stages per channel and twelve clustered early reflection taps. All eight shared controls and sequencer targets apply. Room and Hall DSP headers unchanged.
+- Add Chamber to the saved, host-automatable TYPE selector and measured response worker. Extend the existing 30 ms crossfade to three engines, including interrupted transitions; only selected/outgoing engines process and inactive tails reset. Preallocated buffers, cached coefficients and existing bypass sleep retained.
+- Update state schema to 4; no development-state migration. Preserve shared GUI geometry, sequencer, artwork and AGENTS.md. Add Chamber header to CMake and build required-file check.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: selected Room/Hall sample-exact against unchanged engines, Chamber distinct from both, all eight controls effective, width zero mono, 256 extreme combinations finite per rate (0.5 s render), rapid type switches, sleep/wake and measured response decay extension. Focused ASan/UBSan tests passed. Windows JUCE build, host audio/GUI, preset recall, automation and actual CPU use remain unverified.
+
+## v0.1.4 — 2026-12-03
+
+- Add independent stereo Hall DSP: sixteen-line orthogonal feedback network, four allpass diffusion stages per channel, ten longer early reflection taps and independent damping/size calibration. Keep original Room DSP unchanged.
+- Enable TYPE with Room and Hall, saved and host-automatable. Both use the eight shared reverb controls and existing sequencer targets. Preallocate both networks; process only selected/outgoing type during a reversible 30 ms wet crossfade, reset inactive tails and sleep on bypass.
+- Measure selected type on the existing fixed logarithmic response display; tag responses by type to prevent showing the other engine. State schema 3, no legacy development preset migration. Shared GUI geometry and Resources unchanged.
+- Standalone C++17 tests at 44.1, 48, 96 and 192 kHz: Room output exact, Hall distinct, all eight controls effective, all 256 extreme combinations finite per rate, width zero mono, rapid type reversals, sleep/wake and measured graph decay extension; focused ASan/UBSan checks passed. Windows JUCE build, PHI listening, visuals, automation/preset tests and host CPU measurement remain unverified.
+
+## v0.1.3 — 2026-12-03
+
+- Fit complete sequencer-drag label glyphs with visible spacing and widen the eight reverb label bounds; retain knob geometry and parameter wiring. Add permanent heading legibility guidance to AGENTS.md.
+- Replace the auto-rescaled RMS graph with a fixed logarithmic time axis and measured reverse-integrated stereo impulse energy, stopping at −60 dB. Coalesce asynchronous updates at up to 10 Hz, use lower-rate measured previews during movement, and render the final response at the actual host rate.
+- Raise Room wet output by 6.02 dB outside the feedback network; no decay, feedback or parameter changes. Fix obsolete ExpanseDistortion.cpp build requirement and retain Windows CRLF.
+- Windows compilation, PHI visuals, listening and CPU measurement remain to be verified.
+
+## v0.1.2 — 2026-12-03
+
+- Implement initial Algorithmic Room DSP: eight-line stereo feedback delay network with orthogonal density-controlled scattering, input allpass diffusion, separate early reflections, smoothed fractional size/pre-delay, frequency-dependent damping and stereo width. All eight existing reverb controls now affect audio and are sequencer targets 11–18; the existing 32 steps and 16 slots are unchanged.
+- Replace placeholder wet path with the Room engine; preserve shared gate routing, MIX, OUT and Power. Mono averages wet stereo. Preallocate delay storage, cache changed coefficients, clear tail logically and sleep after internal bypass fade or native host bypass.
+- Render the left-hand wet impulse response using an independent editor-owned worker at the host sample rate, with debounced base-setting updates and cancellation/join on editor shutdown. Plot peak-relative binned RMS, not a fabricated or live-input curve.
+- Keep v0.1.1 parameter IDs, existing target indices, UI geometry, presets, MIDI Learn, theme and shared sequencer behaviour. Resources excluded.
+- Standalone C++17 impulse, stereo/mono-width, eight-control difference, reset, extreme-combination, rapid modulation and worker lifecycle checks at 44.1, 48, 96 and 192 kHz; focused AddressSanitizer/UndefinedBehaviorSanitizer checks passed. Full Windows JUCE build, PHI listening, sequencer/host integration, display appearance, CPU and shutdown tests remain unverified.
+
+## v0.1.1 — 2026-12-03
+
+- Establish reverb-specific main layout, fixed Algorithmic / Room selectors, eight saved and automatable reverb controls and a left-hand response grid (no fabricated response curve).
+- Replace temporary inherited distortion/filter example processing with a unity wet-path placeholder; retain shared gate, MIX, OUT, bypass and sequencer framework. Remove obsolete distortion target and source from the build.
+- New controls use shared reset gestures, parameter units, MIDI Learn and conservative randomisation. Reverb sequencer targets and audio processing will be added with the actual DSP.
+- State schema 2: no migration from unreleased v0.1.0 presets or DAW states.
+- Preserve local Resources; source updates omit artwork.
+
+## v0.1.0 — 2026-12-03
+
+- Initial identity-only fork of Template v0.1.34 (Theme Swatch Alignment).
+- Product/target Expanse, manufacturer sl23, VST3 code exp1, bundle ID com.sl23.expanse, category Fx Reverb, independent state schema 1, preset/sequence XML tags, extensions and drag prefix.
+- Retained inherited DSP, GUI geometry, sequencer (32 steps/16 targets), MIDI Learn, preset/sequence browser, theme editor, reset behaviours and shared build workflow; no reverb processing added.
+- Added initial placeholder PNG logo and JPEG background, because the supplied master archive excludes Resources. Future source updates must exclude Resources.
+- Updated build and README; preserved AGENTS.md unchanged. Removed master-only fork checklist from the product package.
+- Validation: source identity and reverse-normalised source comparisons, resource dimensions/formats, build-path checks and archive integrity. Windows JUCE compilation and host validation are pending.

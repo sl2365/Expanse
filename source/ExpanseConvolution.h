@@ -1,0 +1,385 @@
+#pragma once
+#include <JuceHeader.h>
+#include <juce_dsp/juce_dsp.h>
+#include "ExpanseRoomResponse.h"
+#include "ExpanseIrTransform.h"
+#include "ExpanseIrWaveform.h"
+#include "ExpanseIrExport.h"
+#include <chrono>
+#include <memory>
+#include <filesystem>
+#include <vector>
+
+namespace expansefx::reverb
+{
+inline constexpr auto engineParameterId = "reverbEngine";
+inline constexpr auto irPathProperty = "impulseResponsePath";
+inline constexpr auto irPathBProperty = "impulseResponsePathB";
+
+// Own a complete prepared, zero-latency partitioned convolution engine per IR.
+// File I/O, FFT preparation, and destruction of replaced engines are off audio.
+class ConvolutionLoader
+{
+public:
+    struct Kernel
+    {
+        Kernel(int block, std::uint64_t id, int head)
+            : dsp(juce::dsp::Convolution::NonUniform { head }), wet(2, block), gate(static_cast<std::size_t>(block)), ticket(id) {}
+        juce::dsp::Convolution dsp;
+        juce::AudioBuffer<float> wet;
+        std::vector<float> gate;
+        std::uint64_t ticket;
+        bool bakedChorus = false, bakedCharacter = false;
+    };
+    struct Status
+    {
+        juce::String name, nameB, message { "Choose a WAV file to begin." };
+        Response response;
+        IrWaveform originalWaveform, editedWaveform;
+        std::uint64_t ticket = 0, revision = 0;
+        bool canExport = false;
+        juce::String exportMessage;
+    };
+    static_assert(std::atomic<Kernel*>::is_always_lock_free, "IR handoff must be lock-free");
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free, "IR generation must be lock-free");
+    ~ConvolutionLoader()
+    {
+        { std::lock_guard<std::mutex> lock(mutex); stopping = true; }
+        wake.notify_one();
+        if (worker.joinable()) worker.join();
+        delete ready.exchange(nullptr); delete retired.exchange(nullptr); delete active;
+    }
+    // Bound once before any worker starts; APVTS owns these atomics longer than this loader.
+    void bindShape(const std::array<std::atomic<float>*, irShapeParameters.size()>& values,
+                   const std::atomic<float>* engine) noexcept
+    { shapeValues = values; engineValue = engine; }
+    void suspend() noexcept { suspended.store(true, std::memory_order_release); }
+    bool hasReady() const noexcept { return ready.load(std::memory_order_acquire) != nullptr; }
+    // Called only by UI/state restoration and host preparation, never processBlock.
+    void request(const juce::File& file, const juce::File& fileB, double rate, int block)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto id = generation.fetch_add(1, std::memory_order_acq_rel) + 1;
+        desiredFile = file; desiredFileB = fileB; desiredRate = rate; desiredBlock = block;
+        suspended.store(rate <= 0 || block <= 0, std::memory_order_release);
+        delete ready.exchange(nullptr, std::memory_order_acq_rel);
+        status = {}; preparedValid = false; status.ticket = id; status.name = file.getFileName(); status.nameB = fileB.getFileName();
+        if (file == juce::File{} && fileB == juce::File{}) { pending = false; return; }
+        status.message = rate > 0 && block > 0 ? "Preparing impulse response..." : "Waiting for audio engine...";
+        pending = rate > 0 && block > 0;
+        if (pending && !worker.joinable()) worker = std::thread([this] { run(); });
+        wake.notify_one();
+    }
+    Status getStatus() const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto result = status;
+        result.canExport = canExportLocked();
+        result.exportMessage = exportMessage;
+        return result;
+    }
+    juce::Result requestExport(const juce::File& destination)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!canExportLocked()) return juce::Result::fail("Wait for the current IR edits to finish preparing.");
+        if (destination == juce::File{} || !destination.hasFileExtension("wav")
+            || destination == desiredFile || destination == desiredFileB || destination.exists())
+            return juce::Result::fail("Choose a new WAV filename; existing files are not overwritten.");
+        exportFile = destination; exportTicket = generation.load(); exportShape = preparedShape;
+        exportBusy = true; exportMessage = "Exporting IR...";
+        wake.notify_one();
+        return juce::Result::ok();
+    }
+    std::uint64_t requestedTicket() const noexcept { return generation.load(std::memory_order_acquire); }
+    // Audio thread only. The worker may replace unpublished ready kernels but
+    // never touches the active kernel. A one-element retirement slot prevents
+    // destruction or memory allocation in this handoff on the audio thread.
+    void adoptReady() noexcept
+    {
+        if (retired.load(std::memory_order_acquire) != nullptr) return;
+        if (auto* next = ready.exchange(nullptr, std::memory_order_acq_rel))
+        {
+            auto* old = active; active = next;
+            if (old != nullptr) retired.store(old, std::memory_order_release);
+        }
+    }
+    Kernel* current() const noexcept { return active; }
+private:
+    bool canExportLocked() const noexcept
+    {
+        return preparedValid && !exportBusy && !pending && !suspended.load(std::memory_order_acquire)
+            && status.ticket == generation.load() && preparedShape == readShape();
+    }
+    IrShape readShape() const noexcept
+    {
+        auto result = defaultIrShape;
+        for (std::size_t i = 0; i < result.size(); ++i)
+            if (shapeValues[i] != nullptr) result[i] = shapeValues[i]->load(std::memory_order_relaxed);
+        // The blend has no effect with only one selected WAV.
+        if (desiredFile == juce::File{} || desiredFileB == juce::File{}) result[20] = 0.0f;
+        return kernelIrShape(result);
+    }
+    void run()
+    {
+        juce::AudioBuffer<float> source, sourceB, resampledA, resampledB, composite;
+        double sourceRate = 0.0, sourceRateB = 0.0;
+        bool filesValid = false;
+        juce::String fileError;
+        float cachedBlend = -1.0f;
+        IrWaveform originalWaveform;
+        std::uint64_t sourceTicket = 0, revision = 0;
+        IrShape attempted = defaultIrShape, observed = defaultIrShape;
+        int stablePolls = 0;
+        for (;;)
+        {
+            juce::File file, fileB; double rate = 0; int block = 0; std::uint64_t ticket = 0;
+            bool newFile = false;
+            juce::File exportDestination;
+            std::uint64_t requestedExportTicket = 0;
+            IrShape requestedExportShape = defaultIrShape;
+            IrShape shape = defaultIrShape;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                wake.wait_for(lock, std::chrono::milliseconds(100), [this] { return pending || exportFile != juce::File{} || stopping; });
+                if (stopping) return;
+                if (exportFile != juce::File{})
+                {
+                    exportDestination = exportFile; exportFile = juce::File{};
+                    requestedExportTicket = exportTicket; requestedExportShape = exportShape;
+                }
+                else if (pending)
+                {
+                    newFile = true; pending = false;
+                    file = desiredFile; fileB = desiredFileB; rate = desiredRate; block = desiredBlock; ticket = generation.load();
+                    shape = readShape(); observed = attempted = shape; stablePolls = 0;
+                }
+                else if (!suspended.load(std::memory_order_acquire) && sourceTicket == generation.load() && filesValid && (source.getNumSamples() > 0 || sourceB.getNumSamples() > 0)
+                    && desiredRate > 0 && desiredBlock > 0 && engineValue != nullptr
+                    && engineValue->load(std::memory_order_relaxed) >= 0.5f)
+                {
+                    shape = readShape();
+                    if (shape != observed) { observed = shape; stablePolls = 0; }
+                    else stablePolls = std::min(2, stablePolls + 1);
+                    if (stablePolls >= 2 && shape != attempted)
+                    {
+                        file = desiredFile; fileB = desiredFileB; rate = desiredRate; block = desiredBlock; ticket = sourceTicket;
+                        attempted = shape;
+                    }
+                }
+            }
+            delete retired.exchange(nullptr, std::memory_order_acq_rel);
+            if (exportDestination != juce::File{})
+            {
+                juce::String message = "IR export cancelled: response changed. Try again when ready.";
+                try
+                {
+                    // The worker owns all cached samples. Service export before any new file
+                    // or edit request can mutate them; the accepted shape is a fixed snapshot.
+                    if (filesValid && sourceTicket == requestedExportTicket && cachedBlend == requestedExportShape[20])
+                    {
+                        const auto* selected = &source;
+                        double selectedRate = sourceRate;
+                        const auto blend = requestedExportShape[20];
+                        if (source.getNumSamples() == 0 || (sourceB.getNumSamples() > 0 && blend >= 100.0f))
+                        { selected = &sourceB; selectedRate = sourceRateB; }
+                        else if (sourceB.getNumSamples() > 0 && blend > 0.0f)
+                        { selected = &composite; selectedRate = std::max(sourceRate, sourceRateB); }
+                        auto edited = editIr(*selected, selectedRate, requestedExportShape);
+                        message = saveExport(exportDestination, edited, selectedRate)
+                            ? "IR exported: " + exportDestination.getFileName()
+                            : juce::String("IR export failed. Choose a new writable WAV filename.");
+                    }
+                }
+                catch (...) { message = "Unable to export this IR."; }
+                { std::lock_guard<std::mutex> lock(mutex); exportBusy = false; exportMessage = message; }
+                continue;
+            }
+            if (ticket == 0) continue;
+            Status next; next.ticket = ticket; next.name = file.getFileName(); next.nameB = fileB.getFileName();
+            std::unique_ptr<Kernel> kernel;
+            try
+            {
+                if (newFile)
+                {
+                    source.setSize(0, 0); sourceB.setSize(0, 0);
+                    resampledA.setSize(0, 0); resampledB.setSize(0, 0); composite.setSize(0, 0);
+                    sourceRate = sourceRateB = 0.0; sourceTicket = ticket; cachedBlend = -1.0f;
+                    filesValid = false; fileError.clear(); originalWaveform = {};
+                    const bool aOK = file == juce::File{} || decode(file, source, sourceRate, next);
+                    if (!aOK) fileError = "A: " + next.message;
+                    const bool bOK = fileB == juce::File{} || decode(fileB, sourceB, sourceRateB, next);
+                    if (!bOK) fileError = "B: " + next.message;
+                    filesValid = aOK && bOK;
+                }
+                if (filesValid)
+                {
+                    const auto* selected = &source;
+                    double selectedRate = sourceRate;
+                    const float blend = shape[20];
+                    if (source.getNumSamples() == 0 || (sourceB.getNumSamples() > 0 && blend >= 100.0f))
+                    { selected = &sourceB; selectedRate = sourceRateB; }
+                    else if (sourceB.getNumSamples() > 0 && blend > 0.0f)
+                    {
+                        selectedRate = std::max(sourceRate, sourceRateB);
+                        if (cachedBlend != blend)
+                        {
+                            const auto* a = &source; const auto* b = &sourceB;
+                            if (sourceRate != selectedRate)
+                            {
+                                if (resampledA.getNumSamples() == 0)
+                                    resampledA = resampleIr(source, std::max(1, int(std::lround(source.getNumSamples() * selectedRate / sourceRate))), sourceRate / selectedRate);
+                                a = &resampledA;
+                            }
+                            if (sourceRateB != selectedRate)
+                            {
+                                if (resampledB.getNumSamples() == 0)
+                                    resampledB = resampleIr(sourceB, std::max(1, int(std::lround(sourceB.getNumSamples() * selectedRate / sourceRateB))), sourceRateB / selectedRate);
+                                b = &resampledB;
+                            }
+                            composite = blendIr(*a, *b, blend * 0.01f);
+                        }
+                        selected = &composite;
+                    }
+                    if (cachedBlend != blend)
+                    { originalWaveform = IrWaveform::measure(*selected, selectedRate); cachedBlend = blend; }
+                    next.originalWaveform = originalWaveform;
+                    if (selected->getNumSamples() > 0)
+                        kernel = build(*selected, selectedRate, rate, block, ticket, shape, next);
+                }
+                else next.message = fileError;
+            }
+            catch (...)
+            {
+                if (newFile) filesValid = false;
+                next.message = "Unable to prepare this impulse response."; next.response = {};
+            }
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (stopping) return;
+                if (ticket != generation.load() || suspended.load(std::memory_order_acquire)) continue;
+                // Do not publish outdated edits when the user resumes moving a control.
+                if (!newFile && shape != readShape())
+                { attempted = shape; attempted[0] = -1.0f; stablePolls = 0; continue; }
+                next.revision = ++revision;
+                if (!kernel && !newFile && status.response.seconds > 0.0f)
+                { next.response = status.response; next.originalWaveform = status.originalWaveform;
+                  next.editedWaveform = status.editedWaveform; next.message += " Previous IR retained."; }
+                preparedValid = kernel != nullptr;
+                if (preparedValid) preparedShape = shape;
+                status = next;
+                if (kernel || newFile)
+                    delete ready.exchange(kernel.release(), std::memory_order_acq_rel);
+            }
+        }
+    }
+    static bool saveExport(const juce::File& destination, const juce::AudioBuffer<float>& ir, double rate)
+    {
+        if (destination.exists() || !destination.getParentDirectory().isDirectory()) return false;
+        juce::TemporaryFile temporary(destination);
+        auto stream = temporary.getFile().createOutputStream();
+        if (!stream || !stream->getStatus().wasOk() || !writeIrWav(*stream, ir, rate)) return false;
+        stream->flush();
+        if (!stream->getStatus().wasOk()) return false;
+        stream.reset();
+        // copy_options::none refuses an existing target, including one created
+        // while rendering. Never replace either source WAV or any other file.
+        std::error_code ec;
+        return std::filesystem::copy_file(
+            std::filesystem::u8path(temporary.getFile().getFullPathName().toStdString()),
+            std::filesystem::u8path(destination.getFullPathName().toStdString()),
+            std::filesystem::copy_options::none, ec) && !ec;
+    }
+    static bool decode(const juce::File& file, juce::AudioBuffer<float>& source,
+                       double& sourceRate, Status& status)
+    {
+        if (!file.existsAsFile() || !file.hasFileExtension("wav"))
+        { status.message = "WAV file missing or unsupported."; return false; }
+        juce::AudioFormatManager formats; formats.registerFormat(new juce::WavAudioFormat(), true);
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if (!reader || reader->numChannels < 1 || reader->numChannels > 2
+            || !std::isfinite(reader->sampleRate) || reader->sampleRate < 8000 || reader->sampleRate > 384000
+            || reader->lengthInSamples < 1)
+        { status.message = "Unreadable WAV; use mono or stereo audio (8-384 kHz)."; return false; }
+        if (reader->lengthInSamples > 30.0 * reader->sampleRate)
+        { status.message = "WAV exceeds the initial 30-second limit."; return false; }
+        const int length = static_cast<int>(reader->lengthInSamples);
+        const int channels = static_cast<int>(reader->numChannels);
+        source.setSize(channels, length); source.clear();
+        if (!reader->read(&source, 0, length, 0, true, channels == 2))
+        { status.message = "Could not decode WAV audio."; return false; }
+        for (int c = 0; c < channels; ++c)
+            for (int i = 0; i < length; ++i)
+                if (!std::isfinite(source.getSample(c, i)))
+                { status.message = "WAV contains invalid audio samples."; return false; }
+        sourceRate = reader->sampleRate;
+        return true;
+    }
+    static std::unique_ptr<Kernel> build(const juce::AudioBuffer<float>& source, double sourceRate,
+                                        double rate, int block, std::uint64_t ticket, IrShape shape, Status& status)
+    {
+        const IrEnvelope envelope(source.getNumSamples(), sourceRate, shape);
+        if (transformedIrLength(envelope.length, shape) > 30.0 * sourceRate)
+        { status.message = "IR > 30 s. Reduce LENGTH/STRETCH or raise PITCH."; return {}; }
+        auto ir = editIr(source, sourceRate, shape);
+        const int length = ir.getNumSamples(), channels = ir.getNumChannels();
+        std::array<double, Response::bins> energy {};
+        std::array<int, Response::bins> boundaries {};
+        for (std::size_t i = 0; i < boundaries.size(); ++i)
+            boundaries[i] = static_cast<int>(std::ceil(sourceRate * Response::timeAtFraction(float(i) / float(Response::bins - 1))));
+        std::size_t bin = 0;
+        for (int i = 0; i < length; ++i)
+        {
+            while (bin + 1 < energy.size() && i >= boundaries[bin + 1]) ++bin;
+            for (int c = 0; c < channels; ++c)
+            {
+                const float x = ir.getSample(c, i);
+                if (!std::isfinite(x)) { status.message = "WAV contains invalid audio samples."; return {}; }
+                energy[bin] += double(x) * x / channels;
+            }
+        }
+        double remaining = 0;
+        for (std::size_t i = energy.size(); i-- > 0;) { remaining += energy[i]; energy[i] = remaining; }
+        if (remaining < 1.0e-20) { status.message = "WAV contains no usable signal."; return {}; }
+        Response measured; measured.seconds = static_cast<float>(length / sourceRate);
+        for (std::size_t i = 0; i < energy.size(); ++i)
+            measured.db[i] = static_cast<float>(std::clamp(10.0 * std::log10(std::max(1.0e-30, energy[i]) / remaining), -60.0, 0.0));
+        // Short IRs keep uniform partitioning. For long tails use a larger
+        // FFT partition for the delayed portion, retaining zero latency.
+        const int head = std::max(1024, 4 * block);
+        const int partitionHead = length * rate / sourceRate >= std::max(4096, 4 * head) ? head : 0;
+        auto result = std::make_unique<Kernel>(block, ticket, partitionHead);
+        result->bakedChorus = shape[14] < 0.5f && shape[10] > 0.0f;
+        result->bakedCharacter = shape[15] > 0.0f || shape[16] < irBitsOff || shape[17] > 0.0f;
+        // Loading BEFORE prepare makes the first requested IR available when
+        // prepare returns. No trim: leading silence and deliberate tails survive.
+        using C = juce::dsp::Convolution;
+        const auto waveform = IrWaveform::measure(ir, sourceRate);
+        result->dsp.loadImpulseResponse(std::move(ir), sourceRate,
+            channels == 2 ? C::Stereo::yes : C::Stereo::no, C::Trim::no, C::Normalise::yes);
+        result->dsp.prepare({ rate, static_cast<juce::uint32>(block), 2 });
+        status.response = measured;
+        status.editedWaveform = waveform;
+        status.message = juce::String(measured.seconds, 2) + " s | " + (channels == 2 ? "Stereo" : "Mono") + " | Normalised";
+        return result;
+    }
+    std::array<std::atomic<float>*, irShapeParameters.size()> shapeValues {};
+    const std::atomic<float>* engineValue = nullptr;
+    mutable std::mutex mutex;
+    std::condition_variable wake;
+    bool stopping = false, pending = false;
+    juce::File desiredFile, desiredFileB;
+    double desiredRate = 0;
+    int desiredBlock = 0;
+    Status status;
+    bool preparedValid = false, exportBusy = false;
+    IrShape preparedShape = defaultIrShape, exportShape = defaultIrShape;
+    juce::File exportFile;
+    std::uint64_t exportTicket = 0;
+    juce::String exportMessage;
+    std::atomic<std::uint64_t> generation { 0 };
+    std::atomic<bool> suspended { true };
+    std::atomic<Kernel*> ready { nullptr }, retired { nullptr };
+    Kernel* active = nullptr;
+    std::thread worker;
+};
+}
