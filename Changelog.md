@@ -1,3 +1,14 @@
+## v1.80.1 — Duck SOURCE alignment (2026-12-08)
+
+- Move the entire SOURCE radio column down one design pixel to align its visible heading with AMOUNT and ATTACK. Retain INT/EXT spacing, knob and meter geometry and all DSP, parameters and routing.
+- Source-diff and ZIP integrity checks passed; Windows compilation and host visual confirmation outstanding.
+
+## v1.80.0 — External sidechain ducking (2026-12-08)
+
+- Optional VST3 Sidechain input (mono/stereo, disabled by default). INT / EXT source selector in a third, left-hand DUCK column using the standard compact radio style, full strip help, unchanged gain reduction meter. EXT detects auxiliary audio only; no signal releases to unity. Main audio, internal ducking, wet processing order and existing parameter identities remain unchanged.
+- Append saved, host-automatable and MIDI-learnable Ducking Source choice; missing choice in existing schema-51 presets/host states explicitly defaults to Internal. No changes to sequencer targets, theme or Resources. Host routing support required.
+- Standalone C++17 tests compiled with warnings as errors: 144 detector/DSP scenarios and 2,359,296 exact sample comparisons across four sample rates, right-channel triggering, disconnect/recovery and INT switching, ASan/UBSan. Static parameter order, existing factory preset schema, and nominal GUI geometry checks passed. Windows VST3 compilation, actual JUCE bus negotiation, DAW routing, preset recall and visual verification outstanding.
+
 ## v1.79.11 — WAV import compatibility (2026-12-08)
 
 - Remove the initial 30-second import/edit rejection and mono/stereo-only restriction. Accept longer files with a bounded 120-second/12-million-frame source and host-rate budget, short crop fade, explicit notices, and resampling for out-of-range source rates. Accept multichannel WAVs (up to 256 channels), folding odd/even channels to stereo by averaging. Preserve normal mono/stereo imports and existing in-range edit arithmetic.

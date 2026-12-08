@@ -20,11 +20,26 @@ constexpr auto bypass = "bypass";
 
 constexpr float smoothingSeconds = 0.020f;
 
+// Released schema 51 presets and host states predate this additive choice.
+// Restore their original internal detector rather than inheriting a previous
+// instance's External setting. Leave all other saved parameters untouched.
+void ensureDuckSource(juce::ValueTree& state)
+{
+    for (const auto& child : state)
+        if (child.getProperty("id").toString() == expansefx::reverb::duckSourceId)
+            return;
+    juce::ValueTree source("PARAM");
+    source.setProperty("id", expansefx::reverb::duckSourceId, nullptr);
+    source.setProperty("value", 0.0f, nullptr);
+    state.appendChild(source, nullptr);
+}
+
 }
 
 ExpanseAudioProcessor::ExpanseAudioProcessor()
     : AudioProcessor(BusesProperties()
           .withInput("Input", juce::AudioChannelSet::stereo(), true)
+          .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)
           .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "ExpanseParameters", createParameterLayout())
 {
@@ -516,6 +531,7 @@ juce::Result ExpanseAudioProcessor::loadPresetFromFile(
         return juce::Result::fail(
             "This preset does not use the current Expanse schema.");
 
+    ensureDuckSource(restored);
     restored.removeProperty("currentPresetPath", nullptr);
     applyLockedColour(restored);
     const bool wasLocked = colourLocked.load();
@@ -840,6 +856,9 @@ ExpanseAudioProcessor::createParameterLayout()
     }
     layout.push_back(std::make_unique<APB>(juce::ParameterID(freezeId, 1), "Freeze", false));
     layout.push_back(std::make_unique<APB>(juce::ParameterID(freezeModeId, 1), "Freeze Toggle Mode", false));
+    // Append the new choice without changing any existing parameter ID/order.
+    layout.push_back(std::make_unique<APC>(juce::ParameterID(duckSourceId, 1), "Ducking Source",
+        juce::StringArray { "Internal", "External" }, 0));
     return { layout.begin(), layout.end() };
 }
 
@@ -873,6 +892,7 @@ void ExpanseAudioProcessor::bindParameterPointers()
     raw.wetShapeRelease = bind(expansefx::reverb::shapeReleaseId);
     for (std::size_t i = 0; i < raw.duck.size(); ++i)
         raw.duck[i] = bind(expansefx::reverb::duckParameters[i].id);
+    raw.duckSource = bind(expansefx::reverb::duckSourceId);
     for (std::size_t i = 0; i < raw.irShape.size(); ++i)
         raw.irShape[i] = bind(expansefx::reverb::irShapeParameters[i].id);
     convolution.bindShape(raw.irShape, raw.reverbEngine);
@@ -998,9 +1018,12 @@ bool ExpanseAudioProcessor::isBusesLayoutSupported(
 {
     const auto input = layouts.getMainInputChannelSet();
     const auto output = layouts.getMainOutputChannelSet();
+    const auto sidechain = layouts.getChannelSet(true, 1);
     return input == output
         && (output == juce::AudioChannelSet::mono()
-            || output == juce::AudioChannelSet::stereo());
+            || output == juce::AudioChannelSet::stereo())
+        && (sidechain.isDisabled() || sidechain == juce::AudioChannelSet::mono()
+            || sidechain == juce::AudioChannelSet::stereo());
 }
 
 expansefx::reverb::AlgorithmicSettings ExpanseAudioProcessor::getRoomSettings() const noexcept
@@ -1185,10 +1208,10 @@ void ExpanseAudioProcessor::processBlock(
     captureMidiCC(midi);
     juce::ScopedNoDenormals noDenormals;
     const int sampleCount = buffer.getNumSamples();
-    const int hostChannels = buffer.getNumChannels();
-    const int activeChannels = juce::jmin(channelCount, hostChannels);
-    for (int channel = activeChannels; channel < hostChannels; ++channel)
-        buffer.clear(channel, 0, sampleCount);
+    // JUCE's process buffer contains both main and auxiliary input buses.
+    // Never clear or process auxiliary input channels as main outputs.
+    auto main = getBusBuffer(buffer, false, 0);
+    const int activeChannels = main.getNumChannels();
     if (sampleCount <= 0 || activeChannels <= 0)
         return;
     for (std::size_t i = 0; i < expansefx::reverb::liveIrTargetIndices.size(); ++i)
@@ -1415,8 +1438,20 @@ void ExpanseAudioProcessor::processBlock(
         reverb.setSettings(settings, getReverbType(), getRoomSpace(), getHallSpace(), getChamberSpace(), getPlateSpace(), getAmbienceSpace(), getVintageSpace(), getSpringSpace(), getShimmerSpace(), getCloudSpace(), getGranularSpace(), getResonatorSpace());
     }
     else if (!reverb.isSleeping()) reverb.sleep();
-    auto* left = buffer.getWritePointer(0);
-    auto* right = activeChannels > 1 ? buffer.getWritePointer(1) : nullptr;
+    auto* left = main.getWritePointer(0);
+    auto* right = activeChannels > 1 ? main.getWritePointer(1) : nullptr;
+    const bool externalDuck = load(raw.duckSource) >= 0.5f;
+    const float* sideL = nullptr;
+    const float* sideR = nullptr;
+    if (externalDuck && duckAvailable && getBus(true, 1)->isEnabled())
+    {
+        const auto sidechain = getBusBuffer(buffer, true, 1);
+        if (sidechain.getNumChannels() > 0)
+        {
+            sideL = sidechain.getReadPointer(0);
+            sideR = sidechain.getNumChannels() > 1 ? sidechain.getReadPointer(1) : sideL;
+        }
+    }
     const auto advanceGate = [&](int sample)
     {
         if (!gateActive && sequencerGateGain == 1.0f) return 1.0f;
@@ -1448,7 +1483,14 @@ void ExpanseAudioProcessor::processBlock(
         if (bypass < 1.0f)
         {
             wetShape.apply(dryL, dryR, wetL, wetR);
-            if (duckAvailable && wetDucking.needsProcessing()) wetDucking.apply(dryL, dryR, wetL, wetR);
+            if (duckAvailable && wetDucking.needsProcessing())
+            {
+                // External without an active bus is silence, not an internal
+                // fallback. Use the existing attack/release gain smoothing.
+                const float detectorL = externalDuck ? (sideL != nullptr ? sideL[sample] : 0.0f) : dryL;
+                const float detectorR = externalDuck ? (sideR != nullptr ? sideR[sample] : 0.0f) : dryR;
+                wetDucking.apply(detectorL, detectorR, wetL, wetR);
+            }
         }
         else wetDucking.reset();
         if (right == nullptr) wetL = wetR = 0.5f * (wetL + wetR);
@@ -1585,6 +1627,7 @@ void ExpanseAudioProcessor::setStateInformation(const void* data, int size)
         != stateSchemaVersion || !state.hasProperty(expansefx::reverb::irPathProperty)
         || !state.hasProperty(expansefx::reverb::irPathBProperty))
         return;
+    ensureDuckSource(state);
     setInstanceZoom(static_cast<int>(state.getProperty("instanceZoom", getInstanceZoom())));
     const bool savedLock = static_cast<bool>(state.getProperty("sequencerColourLocked", false));
     state.removeProperty("instanceZoom", nullptr);

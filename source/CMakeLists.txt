@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Expanse VERSION 1.79.11 LANGUAGES C CXX)
+project(Expanse VERSION 1.80.1 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")

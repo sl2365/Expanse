@@ -5,12 +5,13 @@
 
 namespace expansefx::reverb
 {
-// Shared wet-output dynamics, driven by the original input, never by feedback.
+// Shared wet-output dynamics, driven by the selected detector input, never by feedback.
+inline constexpr auto duckSourceId = "duckSource";
 inline constexpr std::array<ParameterSpec, 4> duckParameters {{
     { "duckAmount", "Ducking Amount", "AMOUNT", "Maximum wet gain reduction. Zero disables ducking.", "dB", 0.0f, 24.0f, 0.1f, 0.0f, 12.0f, 1 },
-    { "duckThreshold", "Ducking Threshold", "THRESH", "Input peak level above which wet gain is reduced.", "dB", -60.0f, 0.0f, 0.1f, -24.0f, -24.0f, 1 },
+    { "duckThreshold", "Ducking Threshold", "THRESH", "Selected source peak level above which wet gain is reduced.", "dB", -60.0f, 0.0f, 0.1f, -24.0f, -24.0f, 1 },
     { "duckAttack", "Ducking Attack", "ATTACK", "Time constant for reducing the wet gain.", "ms", 1.0f, 200.0f, 0.1f, 10.0f, 20.0f, 1 },
-    { "duckRelease", "Ducking Release", "RELEASE", "Time constant for recovering the wet gain after the input becomes quieter.", "ms", 10.0f, 2000.0f, 1.0f, 250.0f, 250.0f, 0 }
+    { "duckRelease", "Ducking Release", "RELEASE", "Time constant for recovering the wet gain after the selected source becomes quieter.", "ms", 10.0f, 2000.0f, 1.0f, 250.0f, 250.0f, 0 }
 }};
 using DuckSettings = std::array<float, duckParameters.size()>;
 inline constexpr DuckSettings defaultDuckSettings {{ 0.0f, -24.0f, 10.0f, 250.0f }};

@@ -359,7 +359,9 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> freezeAttachment;
     std::unique_ptr<juce::ParameterAttachment> freezeModeAttachment;
     juce::ToggleButton duckViewButton { "DUCK" }, designerViewButton;
-    juce::Label duckMeterLabel, duckMeterValue;
+    juce::Label duckMeterLabel, duckMeterValue, duckSourceLabel;
+    dca::compactRadio::LedLabelToggle duckInternalButton, duckExternalButton;
+    std::unique_ptr<juce::ParameterAttachment> duckSourceAttachment;
     bool duckView = false, designerView = false;
     float displayedDuckReduction = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> wetShapeAttachment;

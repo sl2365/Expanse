@@ -3970,6 +3970,34 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         };
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
     }
+    duckSourceLabel.setText("SOURCE", juce::dontSendNotification);
+    dca::compactRadio::configureHeading(duckSourceLabel);
+    duckSourceLabel.setName("Ducking Source");
+    setStripHelp(duckSourceLabel, "Internal: main input. External: host sidechain input.");
+    content.addChildComponent(duckSourceLabel);
+    duckInternalButton.setButtonText("INT");
+    duckExternalButton.setButtonText("EXT");
+    for (auto* button : { &duckInternalButton, &duckExternalButton })
+    {
+        dca::compactRadio::configure(*button);
+        button->setClickingTogglesState(false);
+        button->setName("Ducking Source");
+        button->getProperties().set("midiLearnId", expansefx::reverb::duckSourceId);
+        content.addChildComponent(*button);
+    }
+    setStripHelp(duckInternalButton, "Internal: trigger wet ducking from the main audio input.");
+    setStripHelp(duckExternalButton, "External: trigger wet ducking from the host sidechain input; no signal means no ducking.");
+    if (auto* parameter = processor.parameters.getParameter(expansefx::reverb::duckSourceId))
+    {
+        duckSourceAttachment = std::make_unique<juce::ParameterAttachment>(*parameter, [this](float value)
+        {
+            duckInternalButton.setToggleState(value < 0.5f, juce::dontSendNotification);
+            duckExternalButton.setToggleState(value >= 0.5f, juce::dontSendNotification);
+        });
+        duckInternalButton.onClick = [this] { duckSourceAttachment->setValueAsCompleteGesture(0.0f); };
+        duckExternalButton.onClick = [this] { duckSourceAttachment->setValueAsCompleteGesture(1.0f); };
+        duckSourceAttachment->sendInitialUpdate();
+    }
     freezeButton.setName("Freeze");
     setStripHelp(freezeButton, "Hold the current stereo reverb tail. Momentary: hold and release. Toggle: click to hold or release.");
     freezeButton.getProperties().set("snowflakeIcon", true);
@@ -4979,6 +5007,8 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     designerViewButton.setVisible(!presetBrowserOpen && designerAvailable);
     duckMeterLabel.setVisible(!presetBrowserOpen && duckView);
     duckMeterValue.setVisible(!presetBrowserOpen && duckView);
+    for (auto* component : std::array<juce::Component*, 3>{ &duckSourceLabel, &duckInternalButton, &duckExternalButton })
+        component->setVisible(!presetBrowserOpen && duckView);
     for (auto* component : std::array<juce::Component*, 4>{ &wetShapeBox, &wetShapeLabel, &wetShapeTimeValue, &wetShapeReleaseValue })
         component->setVisible(!presetBrowserOpen);
     irReverseButton.setVisible(!presetBrowserOpen && irPage);
@@ -6529,9 +6559,17 @@ void ExpanseAudioProcessorEditor::resized()
     irReverseButton.setBounds(duckViewButton.getRight() + 4, footerY, 72, 24);
     const int statusX = irReverseButton.getRight() + 2;
     irStatusLabel.setBounds(statusX, footerY + 5, shapeTimeX - 4 - statusX, 14);
-    // Centre the two ducking columns with a tighter 82 px pitch.
+    // Three columns: SOURCE | AMOUNT/THRESH | ATTACK/RELEASE.
+    // Use the existing compact radio metrics and retain the meter geometry.
+    constexpr int duckSourceX = 37, duckSourceY = 68;
+    duckSourceLabel.setBounds(duckSourceX + dca::compactRadio::headingInset, duckSourceY, 56,
+                              dca::compactRadio::headingHeight);
+    duckInternalButton.setBounds(duckSourceX, duckSourceY + dca::compactRadio::firstRowOffset, 60,
+                                 dca::compactRadio::rowHeight);
+    duckExternalButton.setBounds(duckSourceX, duckSourceY + dca::compactRadio::firstRowOffset
+                                 + dca::compactRadio::rowPitch, 60, dca::compactRadio::rowHeight);
     for (std::size_t i = 0; i < duckDials.size(); ++i)
-        placeCompactDial(duckDials[i], 102 + 82 * static_cast<int>(i / 2), static_cast<int>(i % 2), 82);
+        placeCompactDial(duckDials[i], 143 + 82 * static_cast<int>(i / 2), static_cast<int>(i % 2), 82);
     // Align the text with the existing meter edges (x=30 to x=256).
     duckMeterLabel.setBounds(30, 199, 150, 16);
     duckMeterValue.setBounds(180, 199, 76, 16);

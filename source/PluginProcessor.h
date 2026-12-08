@@ -147,7 +147,6 @@ private:
     void loadMidiMappings();
     void saveMidiMappings() const;
     static constexpr int stateSchemaVersion = 51;
-    static constexpr int channelCount = 2;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
 
@@ -174,6 +173,7 @@ private:
         std::atomic<float>* wetShapeTime = nullptr;
         std::atomic<float>* wetShapeRelease = nullptr;
         std::array<std::atomic<float>*, expansefx::reverb::duckParameters.size()> duck {};
+        std::atomic<float>* duckSource = nullptr;
         std::atomic<float>* mix = nullptr;
         std::atomic<float>* output = nullptr;
         std::atomic<float>* bypass = nullptr;
