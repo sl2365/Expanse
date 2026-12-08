@@ -4812,7 +4812,7 @@ void ExpanseAudioProcessorEditor::chooseImpulseResponse(bool slotB)
     if (closingEditor || irChooser != nullptr) return;
     auto folder = ExpanseAudioProcessor::getImpulseDirectory();
     if (folder.createDirectory().failed()) folder = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
-    irChooser = std::make_unique<juce::FileChooser>("Load impulse response", folder, "*.wav");
+    irChooser = std::make_unique<juce::FileChooser>("Load impulse response", folder, "*.wav;*.wave;*.rf64;*.bw64");
     juce::Component::SafePointer<ExpanseAudioProcessorEditor> safe(this);
     irChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe, slotB](const juce::FileChooser& chooser)
@@ -6270,15 +6270,16 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
                 const float y = graph.getY() + graph.getHeight() * static_cast<float>(i) / 4.0f;
                 g.drawHorizontalLine(juce::roundToInt(y), graph.getX(), graph.getRight());
             }
-            constexpr std::array<float, 6> timeTicks {{ 0.0f, 0.1f, 0.5f, 2.0f, 10.0f, 35.0f }};
+            const auto& displayedResponse = convolutionSelected ? irDecayResponse : roomResponse;
+            const float axisSeconds = std::max(expansefx::reverb::Response::maximumSeconds, displayedResponse.seconds);
+            const std::array<float, 6> timeTicks {{ 0.0f, 0.1f, 0.5f, 2.0f, 10.0f, axisSeconds }};
             for (const auto seconds : timeTicks)
             {
-                const float x = graph.getX() + graph.getWidth() * expansefx::reverb::Response::fractionAtTime(seconds);
+                const float x = graph.getX() + graph.getWidth() * expansefx::reverb::Response::fractionAtTime(seconds, axisSeconds);
                 g.drawVerticalLine(juce::roundToInt(x), graph.getY(), graph.getBottom());
             }
             g.setColour(expanseTheme::colour(palette, expanseTheme::text));
             g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-            const auto& displayedResponse = convolutionSelected ? irDecayResponse : roomResponse;
             if (!convolutionSelected)
                 g.drawText(hybrid ? "ALGO RESPONSE" : (roomResponse.preview ? "RESPONSE (PREVIEW)" : "RESPONSE (LOG TIME)"),
                            25, 68, 236, 14, juce::Justification::centred);
@@ -6320,9 +6321,9 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
             g.setColour(expanseTheme::colour(palette, expanseTheme::text));
             for (const auto seconds : timeTicks)
             {
-                const float x = graph.getX() + graph.getWidth() * expansefx::reverb::Response::fractionAtTime(seconds);
+                const float x = graph.getX() + graph.getWidth() * expansefx::reverb::Response::fractionAtTime(seconds, axisSeconds);
                 const auto label = juce::String(seconds, seconds > 0.0f && seconds < 1.0f ? 1 : 0)
-                    + (seconds == 35.0f ? "s" : "");
+                    + (seconds == axisSeconds ? "s" : "");
                 g.drawText(label, juce::jlimit(21, 240, juce::roundToInt(x) - 14), 211, 28, 14,
                            juce::Justification::centred);
             }
@@ -6748,8 +6749,14 @@ void ExpanseAudioProcessorEditor::timerCallback()
             updateFile(irFileLabelA, next.name);
             updateFile(irFileLabelB, next.nameB);
             setStripHelp(irStatusLabel, next.message);
+            if (next.message.containsIgnoreCase("cropped") || next.message.containsIgnoreCase("folded")
+                || next.message.containsIgnoreCase("resampled") || next.message.containsIgnoreCase("valid slot only")
+                || next.message.containsIgnoreCase("Silent IR") || next.message.containsIgnoreCase("Previous IR retained")
+                || (next.response.seconds <= 0.0f && (next.name.isNotEmpty() || next.nameB.isNotEmpty())
+                    && !next.message.startsWith("Preparing") && !next.message.startsWith("Waiting")))
+                information.setText("IR | " + next.message, juce::dontSendNotification);
             irStatusLabel.setText(next.message.contains("Previous IR retained") ? "Edit rejected"
-                : next.response.seconds > 0.0f ? juce::String(next.response.seconds, 2) + " s | Ready"
+                : next.response.seconds > 0.0f ? juce::String(next.response.seconds, 2) + (next.message.containsIgnoreCase("cropped") ? " s | Cropped" : next.message.containsIgnoreCase("valid slot only") ? " s | One slot" : next.message.containsIgnoreCase("Silent IR") ? " s | Silent" : " s | Ready")
                 : next.message.startsWith("Preparing") ? "Preparing..."
                 : next.name.isEmpty() && next.nameB.isEmpty() ? "No WAV loaded"
                 : next.message.startsWith("Waiting") ? "Waiting for audio" : "IR error (hover)", juce::dontSendNotification);

@@ -9,6 +9,8 @@
 #include <chrono>
 #include <memory>
 #include <filesystem>
+#include <fstream>
+#include "ExpanseIrImport.h"
 #include <vector>
 
 namespace expansefx::reverb
@@ -87,7 +89,7 @@ public:
         if (destination == juce::File{} || !destination.hasFileExtension("wav")
             || destination == desiredFile || destination == desiredFileB || destination.exists())
             return juce::Result::fail("Choose a new WAV filename; existing files are not overwritten.");
-        exportFile = destination; exportTicket = generation.load(); exportShape = preparedShape;
+        exportFile = destination; exportTicket = generation.load(); exportShape = preparedShape; exportRate = desiredRate;
         exportBusy = true; exportMessage = "Exporting IR...";
         wake.notify_one();
         return juce::Result::ok();
@@ -126,7 +128,7 @@ private:
         juce::AudioBuffer<float> source, sourceB, resampledA, resampledB, composite;
         double sourceRate = 0.0, sourceRateB = 0.0;
         bool filesValid = false;
-        juce::String fileError;
+        juce::String fileError, importNotice;
         float cachedBlend = -1.0f;
         IrWaveform originalWaveform;
         std::uint64_t sourceTicket = 0, revision = 0;
@@ -138,6 +140,7 @@ private:
             bool newFile = false;
             juce::File exportDestination;
             std::uint64_t requestedExportTicket = 0;
+            double desiredExportRate = 0;
             IrShape requestedExportShape = defaultIrShape;
             IrShape shape = defaultIrShape;
             {
@@ -147,7 +150,7 @@ private:
                 if (exportFile != juce::File{})
                 {
                     exportDestination = exportFile; exportFile = juce::File{};
-                    requestedExportTicket = exportTicket; requestedExportShape = exportShape;
+                    requestedExportTicket = exportTicket; requestedExportShape = exportShape; desiredExportRate = exportRate;
                 }
                 else if (pending)
                 {
@@ -186,7 +189,7 @@ private:
                         { selected = &sourceB; selectedRate = sourceRateB; }
                         else if (sourceB.getNumSamples() > 0 && blend > 0.0f)
                         { selected = &composite; selectedRate = std::max(sourceRate, sourceRateB); }
-                        auto edited = editIr(*selected, selectedRate, requestedExportShape);
+                        auto edited = editIr(*selected, selectedRate, requestedExportShape, irFrameLimit(selectedRate, desiredExportRate));
                         message = saveExport(exportDestination, edited, selectedRate)
                             ? "IR exported: " + exportDestination.getFileName()
                             : juce::String("IR export failed. Choose a new writable WAV filename.");
@@ -206,12 +209,26 @@ private:
                     source.setSize(0, 0); sourceB.setSize(0, 0);
                     resampledA.setSize(0, 0); resampledB.setSize(0, 0); composite.setSize(0, 0);
                     sourceRate = sourceRateB = 0.0; sourceTicket = ticket; cachedBlend = -1.0f;
-                    filesValid = false; fileError.clear(); originalWaveform = {};
-                    const bool aOK = file == juce::File{} || decode(file, source, sourceRate, next);
-                    if (!aOK) fileError = "A: " + next.message;
-                    const bool bOK = fileB == juce::File{} || decode(fileB, sourceB, sourceRateB, next);
-                    if (!bOK) fileError = "B: " + next.message;
-                    filesValid = aOK && bOK;
+                    filesValid = false; fileError.clear(); importNotice.clear(); originalWaveform = {};
+                    const auto loadSlot = [&](const juce::File& chosen, auto& samples, double& sampleRate, const char* slot)
+                    {
+                        if (chosen == juce::File{}) return;
+                        juce::String detail;
+                        if (!decode(chosen, samples, sampleRate, rate, detail))
+                        {
+                            samples.setSize(0, 0); sampleRate = 0.0;
+                            if (fileError.isNotEmpty()) fileError += " | ";
+                            fileError += juce::String(slot) + ": " + detail;
+                        }
+                        else if (detail.isNotEmpty())
+                        {
+                            if (importNotice.isNotEmpty()) importNotice += " | ";
+                            importNotice += juce::String(slot) + ": " + detail;
+                        }
+                    };
+                    loadSlot(file, source, sourceRate, "A");
+                    loadSlot(fileB, sourceB, sourceRateB, "B");
+                    filesValid = source.getNumSamples() > 0 || sourceB.getNumSamples() > 0;
                 }
                 if (filesValid)
                 {
@@ -229,13 +246,23 @@ private:
                             if (sourceRate != selectedRate)
                             {
                                 if (resampledA.getNumSamples() == 0)
-                                    resampledA = resampleIr(source, std::max(1, int(std::lround(source.getNumSamples() * selectedRate / sourceRate))), sourceRate / selectedRate);
+                                {
+                                    const double requested = source.getNumSamples() * selectedRate / sourceRate;
+                                    const int limit = irFrameLimit(selectedRate, rate);
+                                    resampledA = resampleIr(source, std::max(1, static_cast<int>(std::lround(std::min(requested, double(limit))))), sourceRate / selectedRate);
+                                    if (requested > limit) fadeIrEnd(resampledA, selectedRate);
+                                }
                                 a = &resampledA;
                             }
                             if (sourceRateB != selectedRate)
                             {
                                 if (resampledB.getNumSamples() == 0)
-                                    resampledB = resampleIr(sourceB, std::max(1, int(std::lround(sourceB.getNumSamples() * selectedRate / sourceRateB))), sourceRateB / selectedRate);
+                                {
+                                    const double requested = sourceB.getNumSamples() * selectedRate / sourceRateB;
+                                    const int limit = irFrameLimit(selectedRate, rate);
+                                    resampledB = resampleIr(sourceB, std::max(1, static_cast<int>(std::lround(std::min(requested, double(limit))))), sourceRateB / selectedRate);
+                                    if (requested > limit) fadeIrEnd(resampledB, selectedRate);
+                                }
                                 b = &resampledB;
                             }
                             composite = blendIr(*a, *b, blend * 0.01f);
@@ -247,6 +274,15 @@ private:
                     next.originalWaveform = originalWaveform;
                     if (selected->getNumSamples() > 0)
                         kernel = build(*selected, selectedRate, rate, block, ticket, shape, next);
+                    if (kernel)
+                    {
+                        if (importNotice.isNotEmpty()) next.message += " | " + importNotice;
+                        if (source.getNumSamples() > 0 && sourceB.getNumSamples() > 0 && blend > 0.0f && blend < 100.0f
+                            && (source.getNumSamples() * selectedRate / sourceRate > irFrameLimit(selectedRate, rate) + 0.5
+                                || sourceB.getNumSamples() * selectedRate / sourceRateB > irFrameLimit(selectedRate, rate) + 0.5))
+                            next.message += " | Blend cropped to safe duration.";
+                        if (fileError.isNotEmpty()) next.message += " | Using valid slot only: " + fileError;
+                    }
                 }
                 else next.message = fileError;
             }
@@ -292,43 +328,60 @@ private:
             std::filesystem::copy_options::none, ec) && !ec;
     }
     static bool decode(const juce::File& file, juce::AudioBuffer<float>& source,
-                       double& sourceRate, Status& status)
+                       double& sourceRate, double hostRate, juce::String& detail)
     {
-        if (!file.existsAsFile() || !file.hasFileExtension("wav"))
-        { status.message = "WAV file missing or unsupported."; return false; }
+        if (!file.existsAsFile()) { detail = "WAV file missing or inaccessible."; return false; }
+        if (!file.hasFileExtension("wav;wave;rf64;bw64")) { detail = "Not a WAV filename."; return false; }
+        const auto import = [&](std::uint64_t frames, unsigned channels, double fileRate, auto read)
+        {
+            const IrImportPlan plan(frames, fileRate, hostRate);
+            if (plan.readFrames < 1 || channels < 1 || channels > irChannelBudget) return false;
+            if (!readIrSamples(source, plan.readFrames, channels, read)) return false;
+            if (plan.rate != fileRate)
+                source = resampleIr(source, plan.outputFrames, fileRate / plan.rate);
+            sourceRate = plan.rate;
+            detail.clear();
+            if (channels > 2) detail = "Multichannel WAV folded to stereo";
+            if (plan.rate != fileRate)
+                detail += (detail.isNotEmpty() ? " | " : "") + juce::String("Resampled to ") + juce::String(plan.rate, 0) + " Hz";
+            if (plan.cropped)
+            {
+                fadeIrEnd(source, sourceRate);
+                detail += (detail.isNotEmpty() ? " | " : "") + juce::String("WAV cropped to first ")
+                    + juce::String(source.getNumSamples() / sourceRate, 2) + " s (memory limit)";
+            }
+            return true;
+        };
         juce::AudioFormatManager formats; formats.registerFormat(new juce::WavAudioFormat(), true);
-        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-        if (!reader || reader->numChannels < 1 || reader->numChannels > 2
-            || !std::isfinite(reader->sampleRate) || reader->sampleRate < 8000 || reader->sampleRate > 384000
-            || reader->lengthInSamples < 1)
-        { status.message = "Unreadable WAV; use mono or stereo audio (8-384 kHz)."; return false; }
-        if (reader->lengthInSamples > 30.0 * reader->sampleRate)
-        { status.message = "WAV exceeds the initial 30-second limit."; return false; }
-        const int length = static_cast<int>(reader->lengthInSamples);
-        const int channels = static_cast<int>(reader->numChannels);
-        source.setSize(channels, length); source.clear();
-        if (!reader->read(&source, 0, length, 0, true, channels == 2))
-        { status.message = "Could not decode WAV audio."; return false; }
-        for (int c = 0; c < channels; ++c)
-            for (int i = 0; i < length; ++i)
-                if (!std::isfinite(source.getSample(c, i)))
-                { status.message = "WAV contains invalid audio samples."; return false; }
-        sourceRate = reader->sampleRate;
-        return true;
+        // Stream detection avoids depending on the exact filename extension.
+        auto streamForJuce = file.createInputStream();
+        std::unique_ptr<juce::AudioFormatReader> reader;
+        if (streamForJuce && streamForJuce->getStatus().wasOk())
+            reader.reset(formats.createReaderFor(std::move(streamForJuce)));
+        if (reader && reader->lengthInSamples > 0 && reader->bitsPerSample <= 32
+            && import(static_cast<std::uint64_t>(reader->lengthInSamples), reader->numChannels, reader->sampleRate,
+                [&](float* const* dest, int channels, int start, int count) { return reader->read(dest, channels, start, count); })) return true;
+        reader.reset();
+        std::ifstream stream(std::filesystem::u8path(file.getFullPathName().toStdString()), std::ios::binary);
+        IrWaveReader fallback(stream);
+        if (fallback.valid && import(fallback.frames, fallback.channels, fallback.rate,
+                [&](float* const* dest, int channels, int start, int count) { return fallback.read(dest, channels, start, count); })) return true;
+        detail = "Cannot decode WAV. File may be damaged, empty, inaccessible or use an unsupported codec. Try PCM or IEEE float WAV.";
+        return false;
     }
     static std::unique_ptr<Kernel> build(const juce::AudioBuffer<float>& source, double sourceRate,
                                         double rate, int block, std::uint64_t ticket, IrShape shape, Status& status)
     {
         const IrEnvelope envelope(source.getNumSamples(), sourceRate, shape);
-        if (transformedIrLength(envelope.length, shape) > 30.0 * sourceRate)
-        { status.message = "IR > 30 s. Reduce LENGTH/STRETCH or raise PITCH."; return {}; }
-        auto ir = editIr(source, sourceRate, shape);
+        const int limit = irFrameLimit(sourceRate, rate);
+        const bool cropped = transformedIrLength(envelope.length, shape) > limit;
+        auto ir = editIr(source, sourceRate, shape, limit);
         const int length = ir.getNumSamples(), channels = ir.getNumChannels();
         std::array<double, Response::bins> energy {};
         auto decayEnergy = std::make_shared<IrDecayEnergy>(length, sourceRate);
         std::array<int, Response::bins> boundaries {};
         for (std::size_t i = 0; i < boundaries.size(); ++i)
-            boundaries[i] = static_cast<int>(std::ceil(sourceRate * Response::timeAtFraction(float(i) / float(Response::bins - 1))));
+            boundaries[i] = static_cast<int>(std::ceil(sourceRate * Response::timeAtFraction(float(i) / float(Response::bins - 1), std::max(Response::maximumSeconds, static_cast<float>(length / sourceRate)))));
         std::size_t bin = 0;
         for (int i = 0; i < length; ++i)
         {
@@ -344,10 +397,11 @@ private:
         }
         double remaining = 0;
         for (std::size_t i = energy.size(); i-- > 0;) { remaining += energy[i]; energy[i] = remaining; }
-        if (remaining < 1.0e-20) { status.message = "WAV contains no usable signal."; return {}; }
+        const bool silent = remaining == 0.0;
         Response measured; measured.seconds = static_cast<float>(length / sourceRate);
-        for (std::size_t i = 0; i < energy.size(); ++i)
-            measured.db[i] = static_cast<float>(std::clamp(10.0 * std::log10(std::max(1.0e-30, energy[i]) / remaining), -60.0, 0.0));
+        if (silent) measured.db.fill(-60.0f);
+        else for (std::size_t i = 0; i < energy.size(); ++i)
+            measured.db[i] = static_cast<float>(std::clamp(10.0 * std::log10(remaining >= 1.0e-20 ? std::max(1.0e-30, energy[i]) / remaining : std::max(1.0e-6, energy[i] / remaining)), -60.0, 0.0));
         // Short IRs keep uniform partitioning. For long tails use a larger
         // FFT partition for the delayed portion, retaining zero latency.
         const int head = std::max(1024, 4 * block);
@@ -359,13 +413,20 @@ private:
         // prepare returns. No trim: leading silence and deliberate tails survive.
         using C = juce::dsp::Convolution;
         const auto waveform = IrWaveform::measure(ir, sourceRate);
+        // Avoid float energy underflow/overflow in JUCE normalisation for unusual
+        // but finite floating-point files. Preserve the normal input path exactly.
+        if (!silent && (waveform.peak < 1.0e-12f || waveform.peak > 1.0e12f))
+            for (int c = 0; c < channels; ++c)
+                for (int i = 0; i < length; ++i)
+                    ir.getWritePointer(c)[i] = static_cast<float>(double(ir.getReadPointer(c)[i]) / waveform.peak);
         result->dsp.loadImpulseResponse(std::move(ir), sourceRate,
-            channels == 2 ? C::Stereo::yes : C::Stereo::no, C::Trim::no, C::Normalise::yes);
+            channels == 2 ? C::Stereo::yes : C::Stereo::no, C::Trim::no, silent ? C::Normalise::no : C::Normalise::yes);
         result->dsp.prepare({ rate, static_cast<juce::uint32>(block), 2 });
         status.response = measured;
         status.decayEnergy = std::move(decayEnergy);
         status.editedWaveform = waveform;
-        status.message = juce::String(measured.seconds, 2) + " s | " + (channels == 2 ? "Stereo" : "Mono") + " | Normalised";
+        status.message = juce::String(measured.seconds, 2) + " s | " + (channels == 2 ? "Stereo" : "Mono") + (silent ? " | Silent IR" : " | Normalised");
+        if (cropped) status.message += " | Edited IR cropped to safe duration.";
         return result;
     }
     std::array<std::atomic<float>*, irShapeParameters.size()> shapeValues {};
@@ -381,6 +442,7 @@ private:
     IrShape preparedShape = defaultIrShape, exportShape = defaultIrShape;
     juce::File exportFile;
     std::uint64_t exportTicket = 0;
+    double exportRate = 0;
     juce::String exportMessage;
     std::atomic<std::uint64_t> generation { 0 };
     std::atomic<bool> suspended { true };

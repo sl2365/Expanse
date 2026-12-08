@@ -1,3 +1,10 @@
+## v1.79.11 — WAV import compatibility (2026-12-08)
+
+- Remove the initial 30-second import/edit rejection and mono/stereo-only restriction. Accept longer files with a bounded 120-second/12-million-frame source and host-rate budget, short crop fade, explicit notices, and resampling for out-of-range source rates. Accept multichannel WAVs (up to 256 channels), folding odd/even channels to stereo by averaging. Preserve normal mono/stereo imports and existing in-range edit arithmetic.
+- Keep native JUCE WAV decoding and add a bounded streaming uncompressed fallback for PCM/IEEE float including 64-bit, extensible WAV, RF64/BW64, RIFX and missing odd metadata padding. Accept WAV/WAVE/RF64/BW64 suffixes. Unsupported compressed codecs and corrupt files may still fail; report a useful error. Allow silent IRs without normalisation. If one slot fails, use the other valid slot instead of rejecting both.
+- Apply the same safe edit limit to export, extend the decay axis for long IRs, show import notices/errors in the information strip, retain the original files. No new dependencies or state/parameter IDs. Updated the latest release README without reverting artwork credits or badges.
+- Standalone C++17 fallback/import/edit tests: 245 valid WAV fixtures, six truncated fixtures, 904,491 sample comparisons, 300 import-bound checks, 450 edit combinations, ASan/UBSan, and 441,008 identical existing edit samples versus v1.79.10; 45-second and cropped 130-second import/export round trips. Windows JUCE compilation, host IR adoption, CPU/memory measurements and the reported original WAV remain unverified.
+
 ## v1.79.10 — Exact original preset browser layout (2026-12-07)
 
 - Restore the original 45 px action-button pitch from Template v0.1.41 and Expanse v0.1.75. Hide Mix Lock while browsing without changing its state; restore it on closing the browser. Retain the original header MIX/THEME swap and all other header controls.

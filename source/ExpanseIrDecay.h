@@ -30,7 +30,7 @@ public:
         std::array<std::size_t, Response::bins> boundaries {};
         for (std::size_t i = 0; i < boundaries.size(); ++i)
             boundaries[i] = static_cast<std::size_t>(std::ceil(rate * Response::timeAtFraction(
-                float(i) / float(Response::bins - 1))));
+                float(i) / float(Response::bins - 1), std::max(Response::maximumSeconds, original.seconds))));
         std::size_t bin = 0;
         for (std::size_t i = 0; i < cells.size(); ++i)
         {

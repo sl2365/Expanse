@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include "ExpanseIrImport.h"
 
 namespace expansefx::reverb
 {
@@ -15,7 +16,7 @@ bool writeIrWav(Stream& out, const Buffer& ir, double rate)
     static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
     const int n = ir.getNumSamples(), channels = ir.getNumChannels();
     if (n < 1 || channels < 1 || channels > 2 || !std::isfinite(rate)
-        || rate < 8000.0 || rate > 384000.0 || n > 30.0 * rate) return false;
+        || rate < 8000.0 || rate > 384000.0 || n > irFrameLimit(rate, rate)) return false;
     const auto hz = static_cast<std::uint32_t>(std::lround(rate));
     const auto bytes = static_cast<std::uint32_t>(n) * static_cast<std::uint32_t>(channels) * 4u;
     std::array<unsigned char, 58> header {};

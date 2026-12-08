@@ -161,10 +161,12 @@ inline int transformedIrLength(int cropped, IrShape settings) noexcept
 
 // Keep the original v0.1.9 envelope path exact when new controls are neutral.
 // Crop first, transform, reverse, then shape the resulting duration.
-template<class Buffer> Buffer editIr(const Buffer& source, double rate, IrShape settings)
+template<class Buffer> Buffer editIr(const Buffer& source, double rate, IrShape settings, int maximumFrames = 2147483647)
 {
     settings = sanitiseIrShape(settings);
-    const IrEnvelope original(source.getNumSamples(), rate, settings);
+    const double factor = (settings[4] * 0.01) / std::exp2(settings[3] / 12.0);
+    const int cropLimit = static_cast<int>(std::floor(maximumFrames / std::max(1.0, factor)));
+    const IrEnvelope original(source.getNumSamples(), rate, settings, cropLimit);
     const int channels = source.getNumChannels();
     Buffer ir(channels, original.length);
     for (int c = 0; c < channels; ++c) ir.copyFrom(c, 0, source, c, original.start, original.length);

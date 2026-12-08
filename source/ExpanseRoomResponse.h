@@ -14,14 +14,14 @@ struct Response
     static constexpr std::size_t bins = 207;
     static constexpr float maximumSeconds = 35.0f;
     static constexpr float timeOffset = 0.05f;
-    static float fractionAtTime(float seconds) noexcept
+    static float fractionAtTime(float seconds, float axisSeconds = maximumSeconds) noexcept
     {
-        return std::log1p(std::clamp(seconds, 0.0f, maximumSeconds) / timeOffset)
-             / std::log1p(maximumSeconds / timeOffset);
+        return std::log1p(std::clamp(seconds, 0.0f, axisSeconds) / timeOffset)
+             / std::log1p(axisSeconds / timeOffset);
     }
-    static float timeAtFraction(float fraction) noexcept
+    static float timeAtFraction(float fraction, float axisSeconds = maximumSeconds) noexcept
     {
-        return timeOffset * std::expm1(fraction * std::log1p(maximumSeconds / timeOffset));
+        return timeOffset * std::expm1(fraction * std::log1p(axisSeconds / timeOffset));
     }
     std::array<float, bins> db {};
     float seconds = 0.0f;

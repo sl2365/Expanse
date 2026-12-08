@@ -77,13 +77,14 @@ struct IrEnvelope
 {
     int start = 0, length = 0, attack = 0, release = 0;
     float exponent = 1.0f;
-    IrEnvelope(int original, double rate, IrShape settings) noexcept
+    IrEnvelope(int original, double rate, IrShape settings, int maximumLength = 2147483647) noexcept
     {
         if (original < 1) return;
         settings = sanitiseIrShape(settings);
         start = std::clamp(static_cast<int>(std::lround(double(original) * settings[18] * 0.01)), 0, original - 1);
         const int available = original - start;
         length = std::clamp(static_cast<int>(std::lround(double(available) * settings[0] * 0.01)), 1, available);
+        length = std::min(length, std::max(1, maximumLength));
         exponent = std::exp2(settings[19] * 0.02f);
         const int span = length - 1;
         attack = static_cast<int>(std::lround(double(span) * settings[1] * 0.01));
