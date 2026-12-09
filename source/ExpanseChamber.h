@@ -27,14 +27,16 @@ public:
     void prepare(double sampleRate, const Settings& initial, ChamberSpace space = ChamberSpace::echoChamber, float lowTime = 100.0f, float highTime = 100.0f)
     {
         rate = static_cast<float>(std::max(8000.0, sampleRate));
+        inputDiffusion.prepare(rate);
+        levelControl.prepare(rate);
         for (auto& d : pre) d.prepare(static_cast<std::size_t>(rate * 0.500f) + 4);
-        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.45f) + 4);
+        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.80f) + 4);
         for (std::size_t i = 0; i < lines.size(); ++i)
-            lines[i].prepare(static_cast<std::size_t>(rate * lineSeconds[i] * 9.0f) + 4);
+            lines[i].prepare(static_cast<std::size_t>(rate * lineSeconds[i] * 14.0f) + 4);
         for (std::size_t i = 0; i < diffusers.size(); ++i)
         {
             diffuserDelay[i] = std::max(1.0f, std::round(rate * diffuserSeconds[i]));
-            diffusers[i].prepare(static_cast<std::size_t>(diffuserDelay[i]) + 4);
+            diffusers[i].prepare(static_cast<std::size_t>(diffuserDelay[i] * 4.0f) + 4);
         }
         fast = 1.0f - std::exp(-1.0f / (0.020f * rate));
         slow = 1.0f - std::exp(-1.0f / (0.100f * rate));
@@ -45,6 +47,8 @@ public:
     }
     void reset() noexcept
     {
+        inputDiffusion.reset();
+        levelControl.reset();
         for (auto& d : pre) d.reset();
         for (auto& d : early) d.reset();
         for (auto& d : lines) d.reset();
@@ -69,21 +73,21 @@ public:
         const float density = profile.densityExponent == 1.0f ? percent(4) : std::pow(percent(4), profile.densityExponent);
         if (first || bandChanged || values[0] != previous[0] || values[1] != previous[1] || values[4] != previous[4] || values[5] != previous[5])
         {
-            const float size = (0.30f + 1.40f * percent(1)) * profile.scale;
+            const float size = acousticSize(percent(1)) * profile.scale;
             const float rt = std::clamp(values[0], 0.1f, 30.0f);
             // TIME is the base RT60; LO TIME and HI TIME scale the
             // band targets. DAMPING and SPACE determine high-band absorption.
             // Scale loss by the actual loop duration.
             const float damping = percent(5);
-            const float highRtRatio = (1.0f - 0.90f * damping) * profile.highRatio;
+            const float highRtRatio = (1.0f - 0.90f * damping * damping) * profile.highRatio;
             // Keep both band RT60 targets within the existing 30 s time envelope.
             // The high ratio still includes the space and damping absorption.
             const float lowRatio = std::min(lowTime, 30.0f / rt);
             const float highRatio = std::min(highRtRatio * highTime, 30.0f / rt);
-            const float cutoff = 4200.0f - 3000.0f * damping;
+            const float cutoff = 9500.0f - 8300.0f * damping;
             target.dampingPole = 1.0f - std::exp(-6.283185307f * cutoff / rate);
             // Also shape the reflected sound itself: audible even with short TIME.
-            target.brightness = profile.brightness * (1.0f - 0.78f * damping * damping);
+            target.brightness = profile.brightness * (1.0f - 0.78f * damping * damping * damping);
             target.size = size;
             for (std::size_t i = 0; i < lines.size(); ++i)
             {
@@ -98,6 +102,7 @@ public:
                 target.gain[i] = std::exp(loss / lowRatio);
                 target.highGain[i] = std::exp(loss / highRatio);
             }
+            target.excitation = acousticExcitation(target.gain, target.highGain, 0.035f, 0.025f);
         }
         if (first || values[2] != previous[2]) target.pre = rate * std::clamp(values[2], 0.0f, 500.0f) * 0.001f;
         if (first || values[3] != previous[3])
@@ -111,12 +116,12 @@ public:
         }
         if (first || values[4] != previous[4])
         {
-            const float spread = density * density * density;
+            const float spread = density;
             const float axisNorm = 1.0f / std::sqrt(1.0f + 5.0f * spread * spread);
             target.axisFirst = axisNorm; target.axisRest = spread * axisNorm;
             // Two sparse paths at zero, progressively excite the remaining four.
             // Normalize the injection vector so density is not just a gain knob.
-            const float extra = density * density * density;
+            const float extra = density;
             const float norm = 1.0f / std::sqrt(2.0f + 4.0f * extra * extra);
             target.primaryInput = norm; target.extraInput = norm * extra;
         }
@@ -130,7 +135,7 @@ public:
         if (first || values[4] != previous[4])
         {
             earlyMoving = true;
-            target.lateLevel = profile.lateScale;
+            target.lateLevel = 1.25f * profile.lateScale;
             target.wetTrim = profile.wetTrim;
             // Density also applies to the early field. Keep three distinct first
             // reflections at zero and progressively introduce the other nine.
@@ -168,6 +173,7 @@ public:
         smooth(current.width, target.width, fast);
         smooth(current.widthNorm, target.widthNorm, fast);
         smooth(current.wetTrim, target.wetTrim, fast);
+        smooth(current.excitation, target.excitation, fast);
         smooth(current.balance, target.balance, fast);
         const auto predelay = [&](DelayLine& d, float x)
         {
@@ -175,6 +181,7 @@ public:
             d.push(x); return result;
         };
         const float pl = predelay(pre[0], left), pr = predelay(pre[1], right);
+        const auto excitation = inputDiffusion.process(pl, pr, current.diffusionMix, current.size);
         float el = 0.0f, er = 0.0f;
         const float sizeSamples = rate * current.size;
         if (earlyMoving)
@@ -200,7 +207,7 @@ public:
         early[0].push(pl); early[1].push(pr);
         auto allpass = [&](std::size_t i, float x)
         {
-            const float delayed = diffusers[i].read(diffuserDelay[i]);
+            const float delayed = diffusers[i].read(std::max(1.0f, diffuserDelay[i] * (0.40f + 0.60f * current.size)));
             const float y = delayed - current.diffusion * x;
             diffusers[i].push(x + current.diffusion * y); return y;
         };
@@ -230,8 +237,8 @@ public:
         for (std::size_t i = 1; i < v.size(); ++i) v[i] -= dot * current.axisRest;
         for (std::size_t i = 0; i < lines.size(); ++i)
         {
-            const float input = 0.35f * (i >= 4 ? current.primaryInput : current.extraInput)
-                              * (pl * leftSigns[i] + pr * rightSigns[i]);
+            const float input = 0.35f * current.excitation * levelControl.excitationGain() * (i >= 4 ? current.primaryInput : current.extraInput)
+                              * (excitation.left * leftSigns[i] + excitation.right * rightSigns[i]);
             // Safety ceiling only for abnormal runaway/overload; unity below it.
             lines[i].push(std::clamp(v[i] + input, -32.0f, 32.0f));
         }
@@ -250,14 +257,17 @@ public:
         const float l = toneLowL + current.brightness * (rawL - toneLowL);
         const float r = toneLowR + current.brightness * (rawR - toneLowR);
         const float mid = (l + r) * 0.5f, side = (l - r) * 0.5f * current.width;
-        // Fixed wet-level calibration (+6.02 dB), outside the feedback network.
-        const float wetGain = 2.0f * current.widthNorm * current.wetTrim;
-        return {wetGain * (mid + side), wetGain * (mid - side)};
+        // Fixed wet-level calibration, outside the feedback network.
+        const float wetGain = 3.15f * current.widthNorm * current.wetTrim;
+        return levelControl.process(left, right, {wetGain * (mid + side), wetGain * (mid - side)});
     }
 private:
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     struct Coefficients
     {
         float size = 1, pre = 0, diffusion = 0, diffusionMix = 0, diffusionDirect = 1, axisFirst = 1, axisRest = 0, width = 1, balance = 0.7f;
+        float excitation = 1.0f;
         float primaryInput = 0.40824829f, extraInput = 0.40824829f, dampingPole = 1, brightness = 1, lateLevel = 1, widthNorm = 1, wetTrim = 1;
         std::array<float, 6> gain {}, highGain {};
         std::array<float, 12> earlyTimes {}, earlyLevels {};

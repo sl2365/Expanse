@@ -12,11 +12,11 @@ struct PlateProfile
     float scaleA, scaleB, highRatio, scatter, brightness, earlyScale, lateScale, wetTrim;
 };
 inline constexpr std::array<PlateProfile, plateSpaceCount> plateProfiles {{
-    {0.78f, 0.91f, 1.25f, 0.78f, 1.22f, 1.05f, 0.96f, 0.88f},
+    {0.70f, 0.89f, 1.55f, 0.75f, 1.65f, 1.20f, 0.95f, 0.80f},
     {1.00f, 1.00f, 0.90f, 0.92f, 1.00f, 1.00f, 1.00f, 1.00f},
-    {1.20f, 1.13f, 0.45f, 0.95f, 0.53f, 0.90f, 1.08f, 1.35f},
-    {0.46f, 0.58f, 1.10f, 0.48f, 1.15f, 1.15f, 0.92f, 0.85f},
-    {1.34f, 1.43f, 0.75f, 1.15f, 0.85f, 0.70f, 1.10f, 1.15f}
+    {1.20f, 1.13f, 0.25f, 0.95f, 0.26f, 0.80f, 1.08f, 1.35f},
+    {0.34f, 0.49f, 1.15f, 0.32f, 1.25f, 1.55f, 0.95f, 0.80f},
+    {1.46f, 1.55f, 0.80f, 1.20f, 0.88f, 0.35f, 1.20f, 1.15f}
 }};
 // Coupled plate tank with in-loop allpasses, distributed stereo pickups,
 // independent band losses and separate wet-output diffusion.
@@ -26,14 +26,16 @@ public:
     void prepare(double sampleRate, const Settings& initial, PlateSpace space = PlateSpace::classic, float lowTime = 100.0f, float highTime = 100.0f)
     {
         rate = static_cast<float>(std::max(8000.0, sampleRate));
+        inputDiffusion.prepare(rate);
+        levelControl.prepare(rate);
         for (auto& d : pre) d.prepare(static_cast<std::size_t>(rate * 0.500f) + 4);
-        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.12f) + 4);
+        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.16f) + 4);
         for (std::size_t i = 0; i < tank.size(); ++i)
-            tank[i].prepare(static_cast<std::size_t>(rate * tankSeconds[i] * 5.0f) + 4);
+            tank[i].prepare(static_cast<std::size_t>(rate * tankSeconds[i] * 8.0f) + 4);
         for (std::size_t i = 0; i < allpasses.size(); ++i)
         {
             apDelay[i] = std::max(1.0f, std::round(rate * apSeconds[i]));
-            allpasses[i].prepare(static_cast<std::size_t>(apDelay[i]) + 4);
+            allpasses[i].prepare(static_cast<std::size_t>(apDelay[i] * (i < 4 ? 4.0f : 1.0f)) + 4);
         }
         fast = 1.0f - std::exp(-1.0f / (0.020f * rate));
         slow = 1.0f - std::exp(-1.0f / (0.100f * rate));
@@ -42,6 +44,8 @@ public:
     }
     void reset() noexcept
     {
+        inputDiffusion.reset();
+        levelControl.reset();
         for (auto& d : pre) d.reset();
         for (auto& d : early) d.reset();
         for (auto& d : tank) d.reset();
@@ -56,33 +60,37 @@ public:
         if (configured && values == previous && space == previousSpace && lowTime == previousLow && highTime == previousHigh) return;
         const auto& p = plateProfiles[static_cast<std::size_t>(space)];
         const auto percent = [&](std::size_t i) { return std::clamp(values[i] * 0.01f, 0.0f, 1.0f); };
-        const float density = percent(4), damp = percent(5);
-        target.size = (0.30f + 1.4f * percent(1)) * 0.5f * (p.scaleA + p.scaleB);
+        constexpr std::array<float, 5> densityExponent {{ 1.2f, 1.0f, 0.8f, 3.0f, 0.30f }};
+        constexpr std::array<float, 5> widthScale {{ 1.05f, 1.0f, 0.80f, 0.65f, 1.30f }};
+        const auto index = static_cast<std::size_t>(space);
+        const float density = std::pow(percent(4), densityExponent[index]), damp = percent(5);
+        target.size = acousticSize(percent(1)) * 0.5f * (p.scaleA + p.scaleB);
         target.pre = rate * std::clamp(values[2], 0.0f, 500.0f) * 0.001f;
         const float rt = std::clamp(values[0], 0.1f, 30.0f);
         const float rtLow = std::clamp(rt * lowTime, 0.05f, 30.0f);
-        const float rtHigh = std::clamp(rt * highTime * p.highRatio * (1.0f - 0.80f*damp), 0.04f, 30.0f);
+        const float rtHigh = std::clamp(rt * highTime * p.highRatio * (1.0f - 0.80f*damp*damp), 0.04f, 30.0f);
         for (std::size_t i = 0; i < tank.size(); ++i)
         {
             const float scale = i == 0 ? p.scaleA : p.scaleB;
-            target.delay[i] = std::max(1.0f, std::round(rate * tankSeconds[i] * (0.30f + 1.4f*percent(1)) * scale * (1.0f + 0.95f*(1.0f-density)*(1.0f-density))));
+            target.delay[i] = std::max(1.0f, std::round(rate * tankSeconds[i] * acousticSize(percent(1)) * scale * (1.0f + 0.95f*(1.0f-density)*(1.0f-density))));
             const float seconds = target.delay[i]/rate + (apDelay[4+2*i]+apDelay[5+2*i])/rate;
             target.gain[i] = std::exp(-6.907755279f * seconds / rtLow);
             target.highGain[i] = std::exp(-6.907755279f * seconds / rtHigh);
         }
-        target.damping = 1.0f - std::exp(-6.283185307f * std::min(rate*0.4f, 4200.0f-3000.0f*damp) / rate);
-        const float angle = 1.18f * density * density;
+        target.excitation = acousticExcitation(target.gain, target.highGain, 0.025f, 0.015f);
+        target.damping = 1.0f - std::exp(-6.283185307f * std::min(rate*0.4f, 9500.0f-8300.0f*damp) / rate);
+        const float angle = 1.18f * density;
         target.cosine = std::cos(angle); target.sine = std::sin(angle);
         target.scatter = std::min(0.72f, 0.65f * p.scatter * density);
-        target.pickups = density * density;
+        target.pickups = density;
         target.pickupNorm = 1.0f / std::sqrt(1.0f + 1.6f*target.pickups*target.pickups);
         target.diffusion = std::min(0.70f, 0.60f*p.scatter);
         const float amount = percent(3);
         target.direct = std::cos(1.570796327f * amount); target.diffuse = std::sin(1.570796327f * amount);
-        target.brightness = p.brightness * (1.0f - 0.45f*damp);
-        target.earlyLevel = p.earlyScale; target.lateLevel = p.lateScale; target.wetTrim = p.wetTrim;
+        target.brightness = p.brightness * (1.0f - 0.45f*damp*damp);
+        target.earlyLevel = p.earlyScale; target.lateLevel = 1.25f*p.lateScale; target.wetTrim = p.wetTrim;
         const float width = std::clamp(values[6] * 0.01f, 0.0f, 2.0f);
-        target.width = width <= 1.0f ? width : 1.0f + 1.4f*(width-1.0f);
+        target.width = (width <= 1.0f ? width : 1.0f + 1.4f*(width-1.0f)) * widthScale[index];
         target.widthNorm = target.width > 1.0f ? std::sqrt(2.0f/(1.0f+target.width*target.width)) : 1.0f;
         target.balance = percent(7);
         previous = values; previousSpace = space; previousLow = lowTime; previousHigh = highTime; configured = true;
@@ -96,7 +104,7 @@ public:
         smooth(current.scatter,target.scatter,fast); smooth(current.cosine,target.cosine,fast); smooth(current.sine,target.sine,fast);
         smooth(current.damping,target.damping,fast); smooth(current.width,target.width,fast); smooth(current.widthNorm,target.widthNorm,fast);
         smooth(current.balance,target.balance,fast); smooth(current.pickups,target.pickups,fast); smooth(current.pickupNorm,target.pickupNorm,fast);
-        smooth(current.brightness,target.brightness,fast); smooth(current.earlyLevel,target.earlyLevel,fast); smooth(current.lateLevel,target.lateLevel,fast); smooth(current.wetTrim,target.wetTrim,fast);
+        smooth(current.excitation,target.excitation,fast); smooth(current.brightness,target.brightness,fast); smooth(current.earlyLevel,target.earlyLevel,fast); smooth(current.lateLevel,target.lateLevel,fast); smooth(current.wetTrim,target.wetTrim,fast);
         for (std::size_t i=0;i<2;++i)
         {
             const float delta = target.delay[i]-current.delay[i];
@@ -107,6 +115,7 @@ public:
         const auto predelay = [&](DelayLine& d,float x) {
             const float y=current.pre<1.0f?x+current.pre*(d.read(1.0f)-x):d.read(current.pre); d.push(x); return y; };
         const float pl=predelay(pre[0],left), pr=predelay(pre[1],right);
+        const auto excitation = inputDiffusion.process(pl, pr, current.diffuse, current.size);
         float el=0.0f, er=0.0f;
         for (std::size_t i=0;i<earlySeconds.size();++i)
         {
@@ -117,14 +126,14 @@ public:
         }
         early[0].push(pl); early[1].push(pr);
         const auto allpass=[&](std::size_t i,float x,float g) {
-            const float d=allpasses[i].read(apDelay[i]); const float y=d-g*x; allpasses[i].push(x+g*y); return y; };
+            const float d=allpasses[i].read(i < 4 ? std::max(1.0f, apDelay[i] * (0.40f + 0.60f * current.size)) : apDelay[i]); const float y=d-g*x; allpasses[i].push(x+g*y); return y; };
         const float ta=current.delay[0],tb=current.delay[1],a=tank[0].read(ta),b=tank[1].read(tb);
         low[0]+=current.damping*(a-low[0]); low[1]+=current.damping*(b-low[1]);
         const float fa=current.highGain[0]*a+(current.gain[0]-current.highGain[0])*low[0];
         const float fb=current.highGain[1]*b+(current.gain[1]-current.highGain[1])*low[1];
-        // Fixed excitation independent of TIME. Orthogonal feedback rotation.
-        const float xa=0.30f*(0.85f*pl+0.15f*pr)+current.cosine*fa+current.sine*fb;
-        const float xb=0.30f*(0.85f*pr-0.15f*pl)-current.sine*fa+current.cosine*fb;
+        // Loss-aware input trim only; orthogonal feedback rotation is unchanged.
+        const float xa=0.30f*current.excitation*levelControl.excitationGain()*(0.85f*excitation.left+0.15f*excitation.right)+current.cosine*fa+current.sine*fb;
+        const float xb=0.30f*current.excitation*levelControl.excitationGain()*(0.85f*excitation.right-0.15f*excitation.left)-current.sine*fa+current.cosine*fb;
         const float g=current.scatter;
         const float ya=allpass(5,allpass(4,xa,-g),0.87f*g);
         const float yb=allpass(7,allpass(6,xb,-g),0.87f*g);
@@ -139,13 +148,15 @@ public:
         toneLow[0]+=tonePole*(rawL-toneLow[0]); toneLow[1]+=tonePole*(rawR-toneLow[1]);
         const float l=toneLow[0]+current.brightness*(rawL-toneLow[0]),r=toneLow[1]+current.brightness*(rawR-toneLow[1]);
         const float mid=0.5f*(l+r),side=0.5f*(l-r)*current.width;
-        return {2.0f*current.widthNorm*current.wetTrim*(mid+side),2.0f*current.widthNorm*current.wetTrim*(mid-side)};
+        return levelControl.process(left, right, {3.15f*current.widthNorm*current.wetTrim*(mid+side),3.15f*current.widthNorm*current.wetTrim*(mid-side)});
     }
 private:
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     struct Coefficients
     {
         float size=1,pre=0,diffusion=0,direct=1,diffuse=0,scatter=0,cosine=1,sine=0,damping=1,width=1,widthNorm=1,balance=0.7f;
-        float pickups=1,pickupNorm=1,brightness=1,earlyLevel=1,lateLevel=1,wetTrim=1;
+        float excitation=1,pickups=1,pickupNorm=1,brightness=1,earlyLevel=1,lateLevel=1,wetTrim=1;
         std::array<float,2> gain{},highGain{},delay{};
     } current,target;
     static constexpr std::array<float,2> tankSeconds{{0.0617f,0.0739f}};

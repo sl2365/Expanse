@@ -15,7 +15,7 @@ inline constexpr std::array<CloudProfile, cloudSpaceCount> cloudProfiles {{
     {1.f,1.f,1.f,1.f,0.f,1.f,1.f,1.f,1.f,0.f,1.f,1800.f,0.f},
     {.64f,.88f,1.85f,.48f,-.20f,1.9f,1.40f,1.55f,.82f,-.16f,.96f,10000.f,0.f},
     {1.20f,.82f,.52f,1.20f,.16f,.26f,.55f,.66f,1.12f,.10f,2.4f,1400.f,.75f},
-    {1.75f,1.20f,1.18f,1.33f,.20f,1.35f,1.55f,.22f,1.22f,.23f,.48f,6500.f,0.f}
+    {1.75f,1.20f,1.18f,1.33f,.20f,1.35f,1.55f,.22f,1.22f,.23f,.68f,6500.f,0.f}
 }};
 // Two long cross-coupled recirculating diffusion loops, with a separate
 // moving multi-tap pickup cloud. Modulated pickups are outside feedback:
@@ -27,18 +27,19 @@ public:
     {
         rate = static_cast<float>(std::max(8000.0, sampleRate));
         for (auto& d : pre) d.prepare(static_cast<std::size_t>(rate * 0.500f) + 4);
-        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.30f) + 4);
+        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.41f) + 4);
         for (std::size_t i = 0; i < tank.size(); ++i)
-            tank[i].prepare(static_cast<std::size_t>(rate * (loopTimes[i] * 1.55f * 1.75f + .006f)) + 4);
+            tank[i].prepare(static_cast<std::size_t>(rate * (loopTimes[i] * 2.5f * 1.75f + .006f)) + 4);
         for (std::size_t i = 0; i < ap.size(); ++i)
         {
             apDelay[i] = std::max(1.0f, std::round(rate * apTimes[i]));
-            ap[i].prepare(static_cast<std::size_t>(apDelay[i]) + 4);
+            ap[i].prepare(static_cast<std::size_t>(apDelay[i] * 3.0f) + 4);
         }
         fast = 1.0f - std::exp(-1.0f / (0.020f * rate));
         slow = 1.0f - std::exp(-1.0f / (0.100f * rate));
         phaseStep = {{0.19f/rate, 0.37f/rate, 0.53f/rate}};
         bandPole = 1.f - std::exp(-6.283185307f * 700.f / rate);
+        inputDiffusion.prepare(rate); levelControl.prepare(rate);
         configured = false; setSettings(settings, space, loTime, hiTime); reset();
     }
     void reset() noexcept
@@ -47,6 +48,7 @@ public:
         for (auto& d : early) d.reset();
         for (auto& d : tank) d.reset();
         for (auto& d : ap) d.reset();
+        inputDiffusion.reset(); levelControl.reset();
         low.fill(0.0f); bandLow.fill(0.0f); tone.fill(0.0f); phase = {{0.11f, 0.43f, 0.79f}}; current = target;
     }
     void setSettings(const Settings& values, CloudSpace space = CloudSpace::classic, float loTime = 100.f, float hiTime = 100.f) noexcept
@@ -64,7 +66,7 @@ public:
         const auto pct = [&](std::size_t i) { return std::clamp(values[i]*0.01f, 0.0f, 1.0f); };
         if (first || bandChanged || values[0] != previous[0] || values[1] != previous[1])
         {
-            target.size = (0.45f + 1.10f*pct(1))*profile.spacing;
+            target.size = acousticSize(pct(1))*profile.spacing;
             const float rt = std::clamp(values[0], 0.1f, 30.0f);
             for (std::size_t i = 0; i < tank.size(); ++i)
             {
@@ -75,7 +77,7 @@ public:
                 const float baseGain = std::exp(loss / rt);
                 target.gain[i] = std::exp(loss / std::min(30.f, rt * loRatio));
                 target.highGain[i] = std::exp(loss / std::min(30.f, rt * hiRatio));
-                target.input[i] = 0.85f*std::sqrt(std::max(0.02f, 1.0f-baseGain*baseGain));
+                target.input[i] = 0.85f*std::sqrt(std::max(0.10f, 1.0f-baseGain*baseGain));
             }
         }
         target.pre = rate*std::clamp(values[2], 0.0f, 500.0f)*0.001f;
@@ -83,9 +85,9 @@ public:
         target.diffusion = std::clamp(0.20f + 0.52f*pct(3) + profile.diffusionBias, 0.0f, 0.79f);
         if (first || values[4] != previous[4])
         {
-            target.density = std::min(1.0f, pct(4)*profile.densityScale);
+            target.density = std::min(1.0f, (pct(4)+0.28f*pct(4)*(1.f-pct(4)))*profile.densityScale);
             const float extra = target.density;
-            target.pickupGain = 0.68f/std::sqrt(2.0f+4.0f*extra*extra);
+            target.pickupGain = 0.76f/std::sqrt(2.0f+4.0f*extra*extra);
         }
         if (first || highChanged || values[5] != previous[5])
         {
@@ -93,7 +95,7 @@ public:
             // The original absorption pole is part of the Cloud voicing. Scale
             // its bandwidth with HI TIME as well as the high-band loop gain;
             // otherwise repeated low-pass passes mask the high-band adjustment.
-            const float cutoff = std::min(rate*0.45f, 16000.0f*std::pow(0.0625f,damping)*profile.dampingScale * (hiRatio * hiRatio));
+            const float cutoff = std::min(rate*0.45f, 16000.0f*std::pow(0.0625f,damping*damping)*profile.dampingScale * (hiRatio * hiRatio));
             target.damping = damping == 0.0f && profile.dampingScale == 1.0f && hiRatio >= 1.f ? 1.0f : 1.0f-std::exp(-6.283185307f*cutoff/rate);
         }
         target.width = std::clamp(values[6]*0.01f, 0.0f, 2.0f)*profile.widthScale;
@@ -125,12 +127,15 @@ public:
         }
         early[0].push(pl); early[1].push(pr);
         const auto allpass = [&](std::size_t i,float x,float g) {
-            const float d=ap[i].read(apDelay[i]), y=d-g*x;
+            const bool feedbackStage = i==3 || i==4 || i==8 || i==9;
+            const float scale=feedbackStage?1.0f:(0.40f+0.60f*std::min(current.size,4.0f));
+            const float d=ap[i].read(std::max(1.0f,apDelay[i]*scale)), y=d-g*x;
             ap[i].push(x+g*y); return y;
         };
         const float g=current.diffusion;
-        const float xl=allpass(2,allpass(1,allpass(0,0.84f*pl+0.16f*pr,g),-g),0.87f*g);
-        const float xr=allpass(7,allpass(6,allpass(5,0.84f*pr+0.16f*pl,-g),g),-0.87f*g);
+        const auto scattered=inputDiffusion.process(pl,pr,g,std::min(current.size,4.0f));
+        const float xl=allpass(2,allpass(1,allpass(0,0.84f*scattered.left+0.16f*scattered.right,g),-g),0.87f*g);
+        const float xr=allpass(7,allpass(6,allpass(5,0.84f*scattered.right+0.16f*scattered.left,-g),g),-0.87f*g);
         std::array<float,2> fb{}, cloud{};
         std::array<float,3> motion{};
         for(std::size_t i=0;i<phase.size();++i)
@@ -153,19 +158,20 @@ public:
             {
                 const float mod=motion[(i+ch)%3]*((i&1u)?-0.83f:1.0f);
                 const float w=((i==1 || i==4)?-1.0f:1.0f)*(i<2?1.0f:current.density);
-                cloud[ch]+=w*tank[ch].read(period*positions[i]+mod);
+                cloud[ch]+=w*tank[ch].read(std::max(1.0f,period*positions[i]+std::clamp(mod,-0.10f*period,0.10f*period)));
             }
         }
         // Orthogonal rotation; each recirculation has loss and two allpasses.
         const float fl=0.6f*fb[0]+0.8f*fb[1], fr=0.6f*fb[1]-0.8f*fb[0];
-        tank[0].push(std::clamp(current.input[0]*xl+allpass(4,allpass(3,fl,g),-0.91f*g),-32.0f,32.0f));
-        tank[1].push(std::clamp(current.input[1]*xr+allpass(9,allpass(8,fr,-g),0.91f*g),-32.0f,32.0f));
+        tank[0].push(std::clamp(levelControl.excitationGain()*current.input[0]*xl+allpass(4,allpass(3,fl,g),-0.91f*g),-32.0f,32.0f));
+        tank[1].push(std::clamp(levelControl.excitationGain()*current.input[1]*xr+allpass(9,allpass(8,fr,-g),0.91f*g),-32.0f,32.0f));
         const float ll=allpass(10,current.pickupGain*(0.88f*cloud[0]+0.12f*cloud[1]),0.75f*g);
         const float lr=allpass(11,current.pickupGain*(0.88f*cloud[1]-0.12f*cloud[0]),-0.75f*g);
         const float earlyL=el*profile.earlyLevel, earlyR=er*profile.earlyLevel;
         const float l=earlyL+current.balance*(ll*profile.lateLevel-earlyL),r=earlyR+current.balance*(lr*profile.lateLevel-earlyR);
         const float mid=0.5f*(l+r),side=0.5f*(l-r)*current.width;
-        Stereo result {2.0f*(mid+side)*profile.trim,2.0f*(mid-side)*profile.trim};
+        const float widthNorm=current.width>1.f? 1.f/(0.5f+0.5f*current.width):1.f;
+        Stereo result {3.60f*widthNorm*(mid+side)*profile.trim,3.60f*widthNorm*(mid-side)*profile.trim};
         if (profile.toneMix > 0.f)
         {
             tone[0] += toneCoefficient*(result.left-tone[0]);
@@ -173,9 +179,11 @@ public:
             result.left += profile.toneMix*(tone[0]-result.left);
             result.right += profile.toneMix*(tone[1]-result.right);
         }
-        return result;
+        return levelControl.process(left,right,result);
     }
 private:
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     struct Coefficients
     {
         float size=1,pre=0,diffusion=0.2f,density=0,pickupGain=0.48f,damping=1,width=1,balance=0.7f;

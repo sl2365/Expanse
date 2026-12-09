@@ -14,18 +14,19 @@ public:
     {
         rate = static_cast<float>(std::max(8000.0, sampleRate));
         for (auto& d : pre) d.prepare(static_cast<std::size_t>(rate * .5f) + 4);
-        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * .32f) + 4);
-        for (auto& d : tank) d.prepare(static_cast<std::size_t>(rate * .32f) + 4);
+        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * .48f) + 4);
+        for (auto& d : tank) d.prepare(static_cast<std::size_t>(rate * .48f) + 4);
         for (std::size_t i = 0; i < diffusion.size(); ++i)
         {
             diffuserDelay[i] = std::max(1.0f, std::round(rate * diffusionTimes[i]));
-            diffusion[i].prepare(static_cast<std::size_t>(diffuserDelay[i]) + 4);
+            diffusion[i].prepare(static_cast<std::size_t>(diffuserDelay[i] * 4.0f) + 4);
         }
         for (std::size_t i = 0; i < feedbackDiffusion.size(); ++i)
         {
             feedbackDelay[i] = std::max(1.0f, std::round(rate * feedbackTimes[i]));
             feedbackDiffusion[i].prepare(static_cast<std::size_t>(feedbackDelay[i]) + 4);
         }
+        inputDiffusion.prepare(rate); levelControl.prepare(rate);
         // Fixed second-order allpass: its complementary sum/difference
         // with the input form unity-bounded notch and bandpass filters.
         const float omega = 6.283185307f * 1350.0f / rate;
@@ -47,6 +48,7 @@ public:
         for (auto& d : feedbackDiffusion) d.reset();
         colourZ1.fill(0.0f); colourZ2.fill(0.0f);
         colourActive = dispersionActive = false;
+        inputDiffusion.reset(); levelControl.reset();
         low.fill(0.0f); current = target;
     }
     void setSettings(const Settings& values, float lowTime, float highTime, float geometry, float coupling, float reflectionShape, float reflectionWidth, float colour, float dispersion) noexcept
@@ -55,17 +57,18 @@ public:
         previous = values; prevLow = lowTime; prevHigh = highTime; prevGeom = geometry; prevCouple = coupling; prevShape = reflectionShape; prevWidth = reflectionWidth; prevColour = colour; prevDisp = dispersion; configured = true;
         const auto pct = [](float x) { return std::clamp(x * .01f, 0.0f, 1.0f); };
         const float g = pct(geometry), c = pct(coupling), density = pct(values[4]), damp = pct(values[5]);
-        const float size = .35f + 1.65f * pct(values[1]);
+        const float size = 1.175f * acousticSize(pct(values[1]));
+        target.size = size;
         const float spacing = 1.0f + 1.4f * (1.0f-density) * (1.0f-density);
         const float rt = std::clamp(values[0], .1f, 30.0f);
         const float lo = std::clamp(rt * std::clamp(lowTime * .01f, .5f, 2.0f), .05f, 30.0f);
-        const float hi = std::clamp(rt * std::clamp(highTime * .01f, .5f, 2.0f) * (1.0f-.88f*damp), .03f, 30.0f);
+        const float hi = std::clamp(rt * std::clamp(highTime * .01f, .5f, 2.0f) * (1.0f-.68f*damp), .03f, 30.0f);
         target.earlyWidth = 2.0f * pct(reflectionWidth);
         target.earlyGain = target.earlyWidth > 1.0f ? std::sqrt(2.0f/(1.0f+target.earlyWidth*target.earlyWidth)) : 1.0f;
         target.colour = std::clamp((colour-50.0f)*.02f,-1.0f,1.0f)*.90f;
         target.dispersion = pct(dispersion);
         target.pre = rate * std::clamp(values[2], 0.0f, 500.0f) * .001f;
-        target.pole = 1.0f - std::exp(-6.283185307f * (3800.0f-2800.0f*damp) / rate);
+        target.pole = 1.0f - std::exp(-6.283185307f * (6400.0f-4400.0f*damp) / rate);
         target.balance = pct(values[7]);
         target.width = std::clamp(values[6]*.01f, 0.0f, 2.0f);
         target.widthGain = target.width > 1.0f ? std::sqrt(2.0f/(1.0f+target.width*target.width)) : 1.0f;
@@ -84,6 +87,7 @@ public:
         float scattering = amount;
         if (isolated > 0.0f) scattering -= 2.6f*isolated*amount*(1.0f-amount)*amount;
         else if (connected > 0.0f) scattering += .95f*connected*amount*(1.0f-amount);
+        target.scatter = .55f * scattering;
         target.direct = 1.0f-scattering; target.diffuse = scattering;
         target.ap = .35f + .30f*scattering;
         const float angle = .785398163f * mix;
@@ -106,7 +110,7 @@ public:
             if (target.dispersion > 0.0f)
                 loss -= 6.907755279f * feedbackDelay[i] * target.dispersion / rate;
             target.gain[i] = std::exp(loss / lo); target.highGain[i] = std::exp(loss / hi);
-            target.input[i] = i < 2 ? 1.0f : density*density;
+            target.input[i] = i < 2 ? 1.0f : density*(.55f+.45f*density);
             // With isolated paths, concentrate excitation into the stereo
             // pair instead of exciting eight parallel combs at once. At high
             // coupling, distribute excitation throughout the connected tank.
@@ -149,6 +153,7 @@ public:
         const float longTime = std::clamp((rt-2.0f)/28.0f, 0.0f, 1.0f);
         if (longTime > 0.0f && (isolated > 0.0f || clustered > 0.0f || spread > 0.0f))
             scale *= (1.0f-.50f*isolated*longTime) * (1.0f-.35f*(clustered+spread)*longTime);
+        scale *= acousticExcitation(target.gain, target.highGain, .018f, .010f);
         for (auto& v : target.input) v *= scale;
     }
     Stereo process(float l, float r) noexcept
@@ -157,6 +162,7 @@ public:
         const auto move = [&](double& a, double b) { const double d = b-a; if (std::abs(d)<.002) a=b; else a+=std::clamp(d*slow,-.35,.35); };
         const auto moveFloat = [&](float& a, float b) { const float d=b-a; if (std::abs(d)<.002f) a=b; else a+=std::clamp(d*slow,-.35f,.35f); };
         moveFloat(current.pre,target.pre);
+        sm(current.size,target.size); sm(current.scatter,target.scatter);
         sm(current.pole,target.pole); sm(current.balance,target.balance); sm(current.width,target.width); sm(current.widthGain,target.widthGain);
         sm(current.direct,target.direct); sm(current.diffuse,target.diffuse); sm(current.ap,target.ap);
         sm(current.cosine,target.cosine); sm(current.sine,target.sine);
@@ -210,32 +216,34 @@ public:
                     const auto a=base+j,b=a+stride; const float x=v[a],y=v[b];
                     v[a]=current.cosine*x+current.sine*y; v[b]=current.cosine*y-current.sine*x;
                 }
+        const auto scattered = inputDiffusion.process(pl,pr,current.scatter,current.size);
+        const float drive = levelControl.excitationGain();
         for (std::size_t i=0;i<tank.size();++i)
-            tank[i].push(std::clamp(v[i]+current.input[i]*(pl*leftSigns[i]+pr*rightSigns[i]),-16.0f,16.0f));
+            tank[i].push(std::clamp(v[i]+drive*current.input[i]*(scattered.left*leftSigns[i]+scattered.right*rightSigns[i]),-16.0f,16.0f));
         if (current.earlyWidth != 1.0f || current.earlyGain != 1.0f)
         {
             const float mid = .5f*(el+er), side = .5f*(el-er)*current.earlyWidth;
             el = current.earlyGain*(mid+side); er = current.earlyGain*(mid-side);
         }
         const float dl=el+current.balance*(.35355339f*ll-el), dr=er+current.balance*(.35355339f*lr-er);
-        const auto ap = [&](std::size_t i,float x) { const float y=diffusion[i].read(diffuserDelay[i])-current.ap*x; diffusion[i].push(x+current.ap*y); return y; };
+        const auto ap = [&](std::size_t i,float x) { const float y=diffusion[i].read(std::max(1.0f,diffuserDelay[i]*(.4f+.6f*current.size)))-current.ap*x; diffusion[i].push(x+current.ap*y); return y; };
         const float wl=current.direct*dl+current.diffuse*ap(2,ap(1,ap(0,dl)));
         const float wr=current.direct*dr+current.diffuse*ap(5,ap(4,ap(3,dr)));
         const float mid=.5f*(wl+wr), side=.5f*(wl-wr)*current.width;
-        return {2.0f*current.widthGain*(mid+side),2.0f*current.widthGain*(mid-side)};
+        return levelControl.process(l,r,{4.1f*current.widthGain*(mid+side),4.1f*current.widthGain*(mid-side)});
     }
 private:
     struct Coefficients
     {
-        float pre=0,pole=1,balance=.7f,width=1,widthGain=1,direct=1,diffuse=0,ap=.5f,cosine=1,sine=0;
+        float size=1.175f,scatter=0,pre=0,pole=1,balance=.7f,width=1,widthGain=1,direct=1,diffuse=0,ap=.5f,cosine=1,sine=0;
         float earlyWidth=1,earlyGain=1,colour=0,dispersion=0;
         std::array<double,8> delay {};
         std::array<float,8> gain {},highGain {},input {},tap {},tapGain {};
     } current,target;
     static constexpr std::array<float,8> compactRatios {{.94f,1.03f,.97f,1.07f,.91f,1.01f,1.10f,.99f}};
     static constexpr std::array<float,8> wideRatios {{.38f,.61f,.79f,.93f,1.17f,1.39f,1.64f,1.89f}};
-    // Max path: .032 * 2 * 2.4 * 2.06 = .316416 seconds, within
-    // the existing .32-second allocation. Early taps also fit at max SIZE.
+    // Maximum path .032 * 2.9375 * 2.4 * 2.06 < .48 seconds.
+    // Early taps including stereo spread also fit.
     static constexpr std::array<float,8> tightRatios {{.998f,1.002f,.996f,1.004f,.994f,1.006f,1.008f,.992f}};
     static constexpr std::array<float,8> extremeRatios {{.12f,.25f,.46f,.72f,1.15f,1.53f,1.87f,2.06f}};
     static constexpr std::array<float,8> tightTaps {{.015f,.016f,.014f,.017f,.013f,.018f,.012f,.019f}};
@@ -254,6 +262,8 @@ private:
     std::array<DelayLine,6> diffusion;
     std::array<float,6> diffuserDelay {};
     std::array<float,8> low {};
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     Settings previous {};
     float rate=44100,fast=.001f,slow=.0002f,prevLow=0,prevHigh=0,prevGeom=0,prevCouple=0,prevShape=50,prevWidth=50,prevColour=50,prevDisp=0;
     bool configured=false;

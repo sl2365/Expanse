@@ -28,10 +28,10 @@ public:
     {
         rate = static_cast<float>(std::max(8000.0,sampleRate));
         for(auto& d:pre) d.prepare(static_cast<std::size_t>(rate*.5f)+4);
-        for(auto& d:early) d.prepare(static_cast<std::size_t>(rate*.15f)+4);
+        for(auto& d:early) d.prepare(static_cast<std::size_t>(rate*.18f)+4);
         for(std::size_t i=0;i<lines.size();++i)
         {
-            lines[i].prepare(static_cast<std::size_t>(rate*travel[i]*14.f)+4);
+            lines[i].prepare(static_cast<std::size_t>(rate*travel[i]*21.f)+4);
             for(std::size_t j=0;j<stages;++j)
             {
                 const auto k=i*stages+j;
@@ -42,10 +42,11 @@ public:
         for(std::size_t i=0;i<outputAP.size();++i)
         {
             outputTime[i]=std::max(1.f,std::round(rate*outputSeconds[i]));
-            outputAP[i].prepare(static_cast<std::size_t>(outputTime[i])+4);
+            outputAP[i].prepare(static_cast<std::size_t>(outputTime[i]*3.f)+4);
         }
         fast=1.f-std::exp(-1.f/(.020f*rate)); slow=1.f-std::exp(-1.f/(.100f*rate));
         dcCoeff=1.f-std::exp(-6.283185307f*90.f/rate);
+        inputDiffusion.prepare(rate); levelControl.prepare(rate);
         configured=false; setSettings(initial,space,lowTime,highTime,tension,dispersionAmount); reset();
     }
     void reset() noexcept
@@ -55,6 +56,7 @@ public:
         for(auto& d:lines) d.reset();
         for(auto& d:dispersion) d.reset();
         for(auto& d:outputAP) d.reset();
+        inputDiffusion.reset(); levelControl.reset();
         low.fill(0.f); dc.fill(0.f); inputLow.fill(0.f); current=target;
     }
     void setSettings(const Settings& values, SpringSpace space = SpringSpace::twinSpring, float lowTime = 100.f, float highTime = 100.f, float tension = 50.f, float dispersionAmount = 50.f) noexcept
@@ -69,10 +71,10 @@ public:
         const float dispersionScale=dispersionAmount<=50.f?1.f+.01f*(dispersionAmount-50.f):1.f+.04f*(dispersionAmount-50.f);
         const auto& p=springProfiles[static_cast<std::size_t>(space)];
         const auto percent=[&](std::size_t i){return std::clamp(values[i]*.01f,0.f,1.f);};
-        const float damp=percent(5), density=percent(4), diff=percent(3);
-        target.size=(.32f+1.38f*percent(1))*p.scale;
+        const float damp=percent(5), density=std::pow(percent(4),.8f), diff=percent(3);
+        target.size=acousticSize(percent(1))*p.scale;
         const float rt=std::clamp(values[0],.1f,30.f);
-        const float rtLow=std::clamp(rt*lowTime,.05f,30.f), rtHigh=std::clamp(rt*highTime*p.highRatio*(1.f-.83f*damp),.05f,30.f);
+        const float rtLow=std::clamp(rt*lowTime,.05f,30.f), rtHigh=std::clamp(rt*highTime*p.highRatio*(1.f-.83f*damp*damp),.05f,30.f);
         target.density=density;
         float norm=0.f;
         for(std::size_t i=0;i<lines.size();++i)
@@ -85,13 +87,15 @@ public:
             target.pickup[i]=p.pickup[i]*(i==0?1.f:(i==1?.22f+.78f*density:density*density));
             norm+=target.pickup[i]*target.pickup[i];
         }
+        target.excitation=acousticExcitation(target.gain,target.highGain,.025f,.015f);
+        target.scatter=diff;
         target.norm=.55f/std::sqrt(std::max(.01f,norm));
         target.pre=rate*std::clamp(values[2],0.f,500.f)*.001f;
         target.dispersion=dispersionAmount<=50.f?p.dispersion*(dispersionAmount*.02f):p.dispersion+(.94f-p.dispersion)*((dispersionAmount-50.f)*.02f);
         target.dispersionScale=dispersionScale;
         target.direct=std::cos(1.570796327f*diff); target.diffuse=std::sin(1.570796327f*diff);
-        target.damping=1.f-std::exp(-6.283185307f*std::min(rate*.4f,4200.f-3000.f*damp)/rate);
-        target.inputCoeff=1.f-std::exp(-6.283185307f*std::min(rate*.42f,p.bandwidth*(1.f-.5f*damp))/rate);
+        target.damping=1.f-std::exp(-6.283185307f*std::min(rate*.4f,6200.f-5000.f*damp*damp)/rate);
+        target.inputCoeff=1.f-std::exp(-6.283185307f*std::min(rate*.42f,p.bandwidth*(1.f-.5f*damp*damp))/rate);
         const float width=std::clamp(values[6]*.01f,0.f,2.f);
         target.width=(width<=1.f?width:1.f+1.4f*(width-1.f))*p.width;
         target.widthNorm=target.width>1.f?std::sqrt(2.f/(1.f+target.width*target.width)):1.f;
@@ -102,6 +106,7 @@ public:
     {
         const auto smooth=[](float& a,float b,float k){a+=(b-a)*k;};
         smooth(current.size,target.size,slow);
+        smooth(current.excitation,target.excitation,fast); smooth(current.scatter,target.scatter,fast);
         current.pre+=std::clamp((target.pre-current.pre)*slow,-.45f,.45f);
         smooth(current.dispersion,target.dispersion,fast); smooth(current.dispersionScale,target.dispersionScale,slow); smooth(current.density,target.density,fast);
         smooth(current.damping,target.damping,fast); smooth(current.width,target.width,fast);
@@ -123,7 +128,9 @@ public:
             el+=w*(.82f*a+.18f*b); er+=w*(.82f*b+.18f*a);
         }
         early[0].push(xl); early[1].push(xr);
-        const std::array<float,3> excitation {{.85f*xl+.15f*xr,.15f*xl+.85f*xr,.5f*(xl+xr)}};
+        const auto scattered=inputDiffusion.process(xl,xr,.60f*current.scatter,std::min(current.size,4.f));
+        const float slIn=scattered.left,srIn=scattered.right;
+        const std::array<float,3> excitation {{.85f*slIn+.15f*srIn,.15f*slIn+.85f*srIn,.5f*(slIn+srIn)}};
         std::array<float,3> wave{};
         for(std::size_t i=0;i<lines.size();++i)
         {
@@ -132,7 +139,7 @@ public:
             if(std::abs(delta)<.002f) current.delay[i]=target.delay[i]; else current.delay[i]+=std::clamp(delta*slow,-.45f,.45f);
             const float returned=lines[i].read(current.delay[i]);
             low[i]+=current.damping*(returned-low[i]);
-            float x=.29f*excitation[i]+current.highGain[i]*returned+(current.gain[i]-current.highGain[i])*low[i];
+            float x=.29f*current.excitation*levelControl.excitationGain()*excitation[i]+current.highGain[i]*returned+(current.gain[i]-current.highGain[i])*low[i];
             for(std::size_t j=0;j<stages;++j)
             {
                 const auto k=i*stages+j; const float delayed=dispersion[k].read(std::max(1.f,dispersionTime[k]*current.dispersionScale));
@@ -144,11 +151,11 @@ public:
         const float lr=current.norm*(.22f*wave[0]+wave[1]-.55f*wave[2]);
         const float dl=(1.f-current.balance)*el*current.earlyLevel+current.balance*ll*current.lateLevel;
         const float dr=(1.f-current.balance)*er*current.earlyLevel+current.balance*lr*current.lateLevel;
-        const auto ap=[&](std::size_t i,float x,float g){const float d=outputAP[i].read(outputTime[i]);const float y=d-g*x;outputAP[i].push(x+g*y);return y;};
+        const auto ap=[&](std::size_t i,float x,float g){const float d=outputAP[i].read(std::max(1.f,outputTime[i]*(.40f+.60f*std::min(current.size,4.f))));const float y=d-g*x;outputAP[i].push(x+g*y);return y;};
         const float sl=ap(1,ap(0,dl,.69f),-.62f),sr=ap(3,ap(2,dr,.69f),-.62f);
         const float l=current.direct*dl+current.diffuse*sl,r=current.direct*dr+current.diffuse*sr;
         const float mid=.5f*(l+r),side=.5f*(l-r)*current.width;
-        return {2.f*current.trim*current.widthNorm*(mid+side),2.f*current.trim*current.widthNorm*(mid-side)};
+        return levelControl.process(left,right,{3.15f*current.trim*current.widthNorm*(mid+side),3.15f*current.trim*current.widthNorm*(mid-side)});
     }
 private:
     static constexpr std::size_t stages=8;
@@ -157,9 +164,11 @@ private:
     static constexpr std::array<float,4> earlyTimes {{.0053f,.0107f,.0169f,.0241f}},earlyWeights {{.29f,-.19f,.13f,-.08f}},outputSeconds {{.0047f,.0113f,.0053f,.0127f}};
     struct Coefficients
     {
-        float size=1,pre=0,dispersion=.5f,dispersionScale=1.f,density=.75f,damping=1,width=1,widthNorm=1,balance=.7f,direct=1,diffuse=0,norm=1,inputCoeff=1,earlyLevel=1,lateLevel=1,trim=1;
+        float excitation=1,scatter=0,size=1,pre=0,dispersion=.5f,dispersionScale=1.f,density=.75f,damping=1,width=1,widthNorm=1,balance=.7f,direct=1,diffuse=0,norm=1,inputCoeff=1,earlyLevel=1,lateLevel=1,trim=1;
         std::array<float,3> gain{},highGain{},delay{},pickup{};
     } current,target;
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     std::array<DelayLine,2> pre,early;
     std::array<DelayLine,3> lines;
     std::array<DelayLine,3*stages> dispersion;

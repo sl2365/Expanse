@@ -28,12 +28,23 @@ inline constexpr auto typeParameterId = "reverbType";
 class Algorithmic
 {
 public:
-    void prepare(double rate, const AlgorithmicSettings& values, Type type, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic, ResonatorSpace resonatorSpace = ResonatorSpace::harmonic)
+    void prepare(double rate, const AlgorithmicSettings& values, Type type, RoomSpace space = RoomSpace::standard, HallSpace hallSpace = HallSpace::concertHall, ChamberSpace chamberSpace = ChamberSpace::echoChamber, PlateSpace plateSpace = PlateSpace::classic, AmbienceSpace ambienceSpace = AmbienceSpace::natural, VintageSpace vintageSpace = VintageSpace::eighties, SpringSpace springSpace = SpringSpace::twinSpring, ShimmerSpace shimmerSpace = ShimmerSpace::classic, CloudSpace cloudSpace = CloudSpace::classic, GranularSpace granularSpace = GranularSpace::classic, ResonatorSpace resonatorSpace = ResonatorSpace::harmonic, bool responseOnly = false)
     {
         const auto settings = coreSettings(values);
         tone.prepare(rate); modulation.prepare(rate);
-        room.prepare(rate, settings, space, values[12], values[13]); hall.prepare(rate, settings, hallSpace, values[12], values[13]); chamber.prepare(rate, settings, chamberSpace, values[12], values[13]); plate.prepare(rate, settings, plateSpace, values[12], values[13]); ambience.prepare(rate, settings, ambienceSpace, values[12], values[13]); vintage.prepare(rate, settings, vintageSpace, values[12], values[13]); spring.prepare(rate, settings, springSpace, values[12], values[13], values[18], values[19]); shimmer.prepare(rate, settings, values[12], values[13], values[14], values[15], shimmerSpace); cloud.prepare(rate, settings, cloudSpace, values[12], values[13]); granular.prepare(rate, settings, granularSpace, values[12], values[13], values[16], values[17]); resonator.prepare(rate, settings, resonatorSpace, values[12], values[13]);
-        designer.prepare(rate, settings, values[12], values[13], values[20], values[21], values[22], values[23], values[24], values[25]);
+        // Offline measurement needs only the selected network; live audio still preallocates every type.
+        if (!responseOnly || type == Type::room) room.prepare(rate, settings, space, values[12], values[13]);
+        if (!responseOnly || type == Type::hall) hall.prepare(rate, settings, hallSpace, values[12], values[13]);
+        if (!responseOnly || type == Type::chamber) chamber.prepare(rate, settings, chamberSpace, values[12], values[13]);
+        if (!responseOnly || type == Type::plate) plate.prepare(rate, settings, plateSpace, values[12], values[13]);
+        if (!responseOnly || type == Type::ambience) ambience.prepare(rate, settings, ambienceSpace, values[12], values[13]);
+        if (!responseOnly || type == Type::vintage) vintage.prepare(rate, settings, vintageSpace, values[12], values[13]);
+        if (!responseOnly || type == Type::spring) spring.prepare(rate, settings, springSpace, values[12], values[13], values[18], values[19]);
+        if (!responseOnly || type == Type::shimmer) shimmer.prepare(rate, settings, values[12], values[13], values[14], values[15], shimmerSpace);
+        if (!responseOnly || type == Type::cloud) cloud.prepare(rate, settings, cloudSpace, values[12], values[13]);
+        if (!responseOnly || type == Type::granular) granular.prepare(rate, settings, granularSpace, values[12], values[13], values[16], values[17]);
+        if (!responseOnly || type == Type::resonator) resonator.prepare(rate, settings, resonatorSpace, values[12], values[13]);
+        if (!responseOnly || type == Type::designer) designer.prepare(rate, settings, values[12], values[13], values[20], values[21], values[22], values[23], values[24], values[25]);
         fadeLength = std::max(1, static_cast<int>(rate * 0.030));
         spaceFadeDownStep = 1.0f / static_cast<float>(std::max(1, static_cast<int>(rate * 0.025)));
         spaceFadeUpStep = 1.0f / static_cast<float>(std::max(1, static_cast<int>(rate * 0.100)));

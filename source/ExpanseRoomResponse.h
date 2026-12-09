@@ -1,6 +1,9 @@
 #pragma once
 #include "ExpanseAlgorithmic.h"
 #include "ExpanseWetShape.h"
+#include "ExpanseBackgroundWork.h"
+#include <chrono>
+#include <memory>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -87,7 +90,9 @@ public:
 private:
     void run()
     {
-        Algorithmic engine;
+        const BackgroundWorkScope background;
+        struct Cache { std::unique_ptr<Algorithmic> engine; int rate = 0; Type type = Type::room; };
+        std::array<Cache, 2> caches;
         WetShape wetShape;
         for (;;)
         {
@@ -97,8 +102,16 @@ private:
               if (stopping.load()) return;
               settings = pendingSettings; rate = pendingRate; preview = pendingPreview; type = pendingType; space = pendingSpace; hallSpace = pendingHallSpace; chamberSpace = pendingChamberSpace; plateSpace = pendingPlateSpace; ambienceSpace = pendingAmbienceSpace; vintageSpace = pendingVintageSpace; springSpace = pendingSpringSpace; shimmerSpace = pendingShimmerSpace; cloudSpace = pendingCloudSpace; granularSpace = pendingGranularSpace; resonatorSpace = pendingResonatorSpace; shapeSettings = pendingShape;
               ticket = generation.load(); cancelTicket = cancellation.load(); pending = false; }
-            if (rate != preparedRate) { engine.prepare(rate, settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace, resonatorSpace); preparedRate = rate; }
-            else { engine.sleep(); engine.setSettings(settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace, resonatorSpace); }
+            auto& cache = caches[preview ? 0u : 1u];
+            if (!cache.engine || cache.rate != rate || cache.type != type)
+            {
+                cache.engine.reset();
+                cache.engine = std::make_unique<Algorithmic>();
+                cache.engine->prepare(rate, settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace, resonatorSpace, true);
+                cache.rate = rate; cache.type = type;
+            }
+            else { cache.engine->sleep(); cache.engine->setSettings(settings, type, space, hallSpace, chamberSpace, plateSpace, ambienceSpace, vintageSpace, springSpace, shimmerSpace, cloudSpace, granularSpace, resonatorSpace); }
+            auto& engine = *cache.engine;
             wetShape.prepare(rate, shapeSettings);
             Response measured;
             measured.preview = preview; measured.type = type; measured.space = space; measured.hallSpace = hallSpace; measured.chamberSpace = chamberSpace; measured.plateSpace = plateSpace; measured.ambienceSpace = ambienceSpace; measured.vintageSpace = vintageSpace; measured.springSpace = springSpace; measured.shimmerSpace = shimmerSpace; measured.cloudSpace = cloudSpace; measured.granularSpace = granularSpace; measured.resonatorSpace = resonatorSpace;
@@ -125,12 +138,23 @@ private:
                     float(i) / float(Response::bins - 1))));
             std::size_t bin = 0;
             bool cancelled = false;
+            auto burstStart = std::chrono::steady_clock::now();
             for (std::size_t i = 0; i < total; ++i)
             {
-                if ((i & 1023u) == 0 && (stopping.load(std::memory_order_relaxed)
-                    || cancellation.load(std::memory_order_relaxed) != cancelTicket
-                    || (!preview && generation.load(std::memory_order_relaxed) != ticket)))
-                { cancelled = true; break; }
+                if ((i & 1023u) == 0)
+                {
+                    if (stopping.load(std::memory_order_relaxed)
+                        || cancellation.load(std::memory_order_relaxed) != cancelTicket
+                        || (!preview && generation.load(std::memory_order_relaxed) != ticket))
+                    { cancelled = true; break; }
+                    // Bound uninterrupted offline bursts. Sleep only after a
+                    // real work interval, not per sample or on the audio thread.
+                    if (std::chrono::steady_clock::now() - burstStart >= std::chrono::milliseconds(8))
+                    {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        burstStart = std::chrono::steady_clock::now();
+                    }
+                }
                 while (bin + 1 < Response::bins && i >= boundaries[bin + 1]) ++bin;
                 const float impulse = i == 0 ? 1.0f : 0.0f;
                 auto wet = engine.process(impulse, impulse);
@@ -157,7 +181,7 @@ private:
     std::atomic<std::uint64_t> generation { 0 }, cancellation { 0 };
     std::atomic<bool> stopping { false };
     AlgorithmicSettings pendingSettings {};
-    int pendingRate = 44100, preparedRate = 0;
+    int pendingRate = 44100;
     bool pending = false, pendingPreview = false, ready = false;
     Type pendingType = Type::room;
     RoomSpace pendingSpace = RoomSpace::standard;

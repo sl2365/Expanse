@@ -59,6 +59,7 @@ public:
     bool isConvolutionSelected() const noexcept;
     void selectImpulseResponse(const juce::File&, bool slotB);
     static juce::File getImpulseDirectory();
+    void setImpulsePreviewVisible(bool visible) noexcept { convolution.setPreviewVisible(visible); }
     expansefx::reverb::ConvolutionLoader::Status getImpulseStatus() const { return convolution.getStatus(); }
     juce::Result exportImpulseResponse(const juce::File& file) { return convolution.requestExport(file); }
     int getRoomResponseRate() const noexcept { return responseRate.load(std::memory_order_relaxed); }

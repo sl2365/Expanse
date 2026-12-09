@@ -17,7 +17,7 @@ inline constexpr std::array<VintageProfile,vintageSpaceCount> vintageProfiles {{
     {0.72f,0.38f,1800.0f,0.05f,3.5f,0.28f,1.65f,0.75f,2.55f,1.8f,0.72f,3.0f,0.0f,{0.92f,1.13f,0.89f,1.03f,1.08f,0.96f,1.12f,0.91f}},
     {1.0f,0.82f,8200.0f,1.25f,1.0f,1.35f,0.75f,1.0f,1.0f,1.0f,1.0f,1.0f,0.0f,{1,1,1,1,1,1,1,1}},
     {0.95f,1.10f,12500.0f,0.23f,0.22f,1.60f,0.30f,1.20f,0.72f,0.50f,0.9f,0.40f,1.0f,{1.09f,0.91f,1.13f,0.94f,0.89f,1.11f,0.97f,1.04f}},
-    {1.55f,1.35f,20000.0f,0.0f,1.8f,1.05f,1.8f,0.65f,0.644f,1.0f,1.25f,1.8f,0.0f,{0.87f,1.15f,1.06f,0.94f,1.12f,0.93f,1.08f,0.96f}}
+    {1.55f,1.35f,20000.0f,0.0f,1.8f,1.05f,1.8f,0.65f,0.78f,1.0f,1.25f,1.8f,0.0f,{0.87f,1.15f,1.06f,0.94f,1.12f,0.93f,1.08f,0.96f}}
 }};
 // Eight independently recirculating classic digital combs; era-specific input
 // bandwidth, modulation, path geometry and absorption. Separate output diffusion.
@@ -29,16 +29,17 @@ public:
     {
         rate = static_cast<float>(std::max(8000.0, sampleRate));
         for (auto& d : pre) d.prepare(static_cast<std::size_t>(rate * 0.500f) + 4);
-        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.26f) + 4);
+        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * 0.37f) + 4);
         for (std::size_t i = 0; i < comb.size(); ++i)
-            comb[i].prepare(static_cast<std::size_t>(rate * (combSeconds[i] * 10.5f + 0.002f)) + 4);
+            comb[i].prepare(static_cast<std::size_t>(rate * (combSeconds[i] * 14.0f + 0.002f)) + 4);
         for (std::size_t i = 0; i < ap.size(); ++i)
         {
             apDelay[i] = std::max(1.0f, std::round(rate * apSeconds[i]));
-            ap[i].prepare(static_cast<std::size_t>(apDelay[i]) + 4);
+            ap[i].prepare(static_cast<std::size_t>(apDelay[i]*3.0f) + 4);
         }
         fast = 1.0f - std::exp(-1.0f / (0.020f * rate));
         slow = 1.0f - std::exp(-1.0f / (0.100f * rate));
+        inputDiffusion.prepare(rate); levelControl.prepare(rate);
         configured = false;
         setSettings(initial, space, lowTime, highTime);
         reset();
@@ -50,6 +51,7 @@ public:
         for (auto& d : comb) d.reset();
         for (auto& d : ap) d.reset();
         extraAwake = false;
+        inputDiffusion.reset(); levelControl.reset();
         low.fill(0.0f); inputLow.fill(0.0f); inputLow2.fill(0.0f);
         phase = {{0.13f, 0.61f}};
         current = target;
@@ -61,11 +63,11 @@ public:
         if (configured && values == previous && space == previousSpace && lowTime == previousLow && highTime == previousHigh) return;
         const auto& p = vintageProfiles[static_cast<std::size_t>(space)];
         const auto percent = [&](std::size_t i) { return std::clamp(values[i]*0.01f,0.0f,1.0f); };
-        const float damp = percent(5), density = std::pow(percent(4),p.densityPower);
-        target.size = (0.32f+1.38f*percent(1))*p.scale;
+        const float damp = percent(5), density = std::pow(percent(4),p.densityPower * 0.82f);
+        target.size = acousticSize(percent(1))*p.scale;
         const float rt = std::clamp(values[0],0.1f,30.0f);
         const float rtLow = std::clamp(rt*lowTime,0.05f,30.0f);
-        const float rtHigh = std::clamp(rt*highTime*p.highRatio*(1.0f-0.80f*damp),0.05f,30.0f);
+        const float rtHigh = std::clamp(rt*highTime*p.highRatio*(1.0f-0.80f*damp*damp),0.05f,30.0f);
         for (std::size_t i=0;i<comb.size();++i)
         {
             target.delay[i] = std::max(1.0f,std::round(rate*combSeconds[i]*target.size*p.pathScale[i]*(1.0f+2.0f*(1.0f-density)*(1.0f-density))*p.recurrenceScale));
@@ -73,15 +75,16 @@ public:
             target.gain[i] = std::exp(-6.907755279f*seconds/rtLow);
             target.highGain[i] = std::exp(-6.907755279f*seconds/rtHigh);
         }
+        target.excitation = acousticExcitation(target.gain,target.highGain,0.025f,0.015f);
         target.pre = rate*std::clamp(values[2],0.0f,500.0f)*0.001f;
         const float diffusion = p.diffusionPower == 1.0f ? percent(3) : std::pow(percent(3),p.diffusionPower);
         target.direct = std::cos(1.570796327f*diffusion); target.diffuse = std::sin(1.570796327f*diffusion);
         target.earlySpread = p.earlySpread;
         target.extraDiffusion = p.extraDiffusion * diffusion;
-        target.density = density; target.extra = density*density;
+        target.density = density; target.extra = density*(0.5f+0.5f*density);
         target.norm = 0.70f/std::sqrt(2.0f+2.0f*target.extra*target.extra);
-        target.damping = 1.0f-std::exp(-6.283185307f*std::min(rate*0.4f,4200.0f-3000.0f*damp)/rate);
-        target.inputCoeff = 1.0f-std::exp(-6.283185307f*std::min(rate*0.42f,p.bandwidth*(1.0f-0.42f*damp))/rate);
+        target.damping = 1.0f-std::exp(-6.283185307f*std::min(rate*0.4f,6500.0f-5300.0f*damp*damp)/rate);
+        target.inputCoeff = 1.0f-std::exp(-6.283185307f*std::min(rate*0.42f,p.bandwidth*(1.0f-0.42f*damp*damp))/rate);
         target.modSamples = rate*p.modulationMs*0.001f;
         const float width = std::clamp(values[6]*0.01f,0.0f,2.0f);
         target.width = (width<=1.0f?width:1.0f+1.4f*(width-1.0f))*p.width;
@@ -93,6 +96,7 @@ public:
     {
         const auto smooth = [](float& a, float b, float k) { a += (b - a) * k; };
         smooth(current.size, target.size, slow);
+        smooth(current.excitation,target.excitation,fast);
         current.pre += std::clamp((target.pre - current.pre) * slow, -0.45f, 0.45f);
         smooth(current.direct,target.direct,fast); smooth(current.diffuse,target.diffuse,fast); smooth(current.density, target.density, fast);
         smooth(current.extra, target.extra, fast); smooth(current.norm, target.norm, fast);
@@ -125,12 +129,13 @@ public:
         early[0].push(inputLow2[0]); early[1].push(inputLow2[1]);
         const auto allpass = [&](std::size_t i, float x, float g)
         {
-            const float d = ap[i].read(apDelay[i]);
+            const float d = ap[i].read(std::max(1.0f,apDelay[i]*(0.40f+0.60f*std::min(current.size,4.0f))));
             const float y = d - g*x;
             ap[i].push(x + g*y); return y;
         };
-        const float xl=0.78f*inputLow2[0]+0.22f*inputLow2[1];
-        const float xr=0.78f*inputLow2[1]+0.22f*inputLow2[0];
+        const auto scattered = inputDiffusion.process(inputLow2[0],inputLow2[1],current.diffuse,std::min(current.size,4.0f));
+        const float xl=0.78f*scattered.left+0.22f*scattered.right;
+        const float xr=0.78f*scattered.right+0.22f*scattered.left;
         // Two continuous triangle LFOs; delay excursions are bounded and
         // interpolation retains the feedback gain bound. No per-sample trig.
         phase[0] += 0.31f / rate; if (phase[0] >= 1.0f) phase[0] -= 1.0f;
@@ -150,7 +155,7 @@ public:
             y[i] = comb[i].read(std::max(1.0f,current.delay[i]+mod));
             low[i] += current.damping * (y[i] - low[i]);
             const float feedback=current.highGain[i]*y[i]+(current.gain[i]-current.highGain[i])*low[i];
-            comb[i].push(std::clamp(0.24f*(rightBank?xr:xl)+feedback,-32.0f,32.0f));
+            comb[i].push(std::clamp(0.24f*current.excitation*levelControl.excitationGain()*(rightBank?xr:xl)+feedback,-32.0f,32.0f));
         }
         const float ll=current.norm*(y[0]-y[1]+current.extra*(y[2]+y[3]));
         const float lr=current.norm*(y[4]-y[5]+current.extra*(y[6]+y[7]));
@@ -159,7 +164,7 @@ public:
         float sl=allpass(2,allpass(1,allpass(0,dl,0.68f),-0.61f),0.54f);
         float sr=allpass(5,allpass(4,allpass(3,dr,0.68f),-0.61f),0.54f);
         // The 1990s voicing has two additional scattering stages per channel.
-        // Run only while selected or fading; the original 1980s path is exact.
+        // Run only while selected or fading; other eras omit these two stages.
         if (target.extraDiffusion > 0.0f || current.extraDiffusion > 0.0001f)
         {
             if (!extraAwake)
@@ -175,12 +180,14 @@ public:
         else { extraAwake=false; current.extraDiffusion=0.0f; }
         const float l=current.direct*dl+current.diffuse*sl,r=current.direct*dr+current.diffuse*sr;
         const float mid=0.5f*(l+r),side=0.5f*(l-r)*current.width;
-        return {2.0f*current.widthNorm*current.trim*(mid+side),2.0f*current.widthNorm*current.trim*(mid-side)};
+        return levelControl.process(left,right,{3.15f*current.widthNorm*current.trim*(mid+side),3.15f*current.widthNorm*current.trim*(mid-side)});
     }
 private:
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     struct Coefficients
     {
-        float size=1,pre=0,direct=1,diffuse=0,density=0,extra=0,norm=1,damping=1,width=1,widthNorm=1,balance=0.7f,inputCoeff=1,modSamples=0,earlyLevel=1,lateLevel=1,trim=1,earlySpread=1,extraDiffusion=0;
+        float excitation=1, size=1,pre=0,direct=1,diffuse=0,density=0,extra=0,norm=1,damping=1,width=1,widthNorm=1,balance=0.7f,inputCoeff=1,modSamples=0,earlyLevel=1,lateLevel=1,trim=1,earlySpread=1,extraDiffusion=0;
         std::array<float,8> gain{},highGain{},delay{};
     } current, target;
     static constexpr std::array<float,8> combSeconds {{0.0297f,0.0371f,0.0411f,0.0437f,0.0313f,0.0389f,0.0449f,0.0473f}};

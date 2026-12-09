@@ -25,7 +25,7 @@ set "BUNDLE_BINARY=%BUILD_DIR%\Expanse_artefacts\Release\VST3\Expanse.vst3\Conte
 set "FINAL_PLUGIN=%DIST_DIR%\Expanse.vst3"
 
 echo.
-echo Expanse 64-bit VST3 - v1.80.1 Build
+echo Expanse 64-bit VST3 - v1.82.0 Build
 echo ======================================
 echo.
 

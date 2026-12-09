@@ -3905,7 +3905,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     wetShapeBox.getProperties().set("compactClosedCombo", true);
     wetShapeBox.getProperties().set("midiLearnId", expansefx::reverb::shapeModeId);
     wetShapeTimeDial = addDial(expansefx::reverb::shapeTimeId, "SH TIME",
-        "Wet envelope duration, including pre-delay. Gated counts from the last audible input; other shapes count from onset. Swell uses it for the rise.");
+        "Wet envelope duration, including pre-delay. No effect on Natural. Gated counts from the last audible input; other shapes count from onset. Swell uses it for the rise.");
     wetShapeReleaseDial = addDial(expansefx::reverb::shapeReleaseId, "SH REL",
         "Fade-out duration after Shape Time for Gated, Reverse and Swell. No effect on Bloom or Natural.");
     const auto configureShapeDial = [this](Dial* dial, juce::Label& valueLabel, const char* fullName)
@@ -4538,6 +4538,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
 ExpanseAudioProcessorEditor::~ExpanseAudioProcessorEditor()
 {
     closingEditor = true;
+    processor.setImpulsePreviewVisible(false);
     freezeButton.releaseMomentary();
     stopTimer();
     componentThemeEditor.reset();
@@ -4948,7 +4949,18 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
         }
     }
 
-    const bool releaseUsed = expansefx::reverb::usesShapeRelease(processor.getWetShapeSettings().mode);
+    const auto shapeMode = processor.getWetShapeSettings().mode;
+    const bool timeUsed = shapeMode != expansefx::reverb::ShapeMode::natural;
+    if (wetShapeTimeDial->slider.isEnabled() != timeUsed)
+    {
+        wetShapeTimeDial->slider.setEnabled(timeUsed);
+        wetShapeTimeDial->label.setEnabled(timeUsed);
+        wetShapeTimeValue.setEnabled(timeUsed);
+        wetShapeTimeDial->slider.setAlpha(timeUsed ? 1.0f : 0.48f);
+        wetShapeTimeDial->label.setAlpha(timeUsed ? 1.0f : 0.48f);
+        wetShapeTimeValue.setAlpha(timeUsed ? 1.0f : 0.48f);
+    }
+    const bool releaseUsed = expansefx::reverb::usesShapeRelease(shapeMode);
     wetShapeReleaseDial->slider.setEnabled(releaseUsed);
     wetShapeReleaseDial->label.setEnabled(releaseUsed);
     wetShapeReleaseValue.setEnabled(releaseUsed);
@@ -6598,9 +6610,9 @@ void ExpanseAudioProcessorEditor::resized()
         logoHitArea.setBounds(logoArea.withWidth(juce::jmin(logoArea.getWidth(), width)).getSmallestIntegerContainer());
     }
     // Keep the engine radios and the independent LED in the same third row.
-    algorithmicEngineButton.setBounds(218, 1, 104, 16);
-    convolutionEngineButton.setBounds(218, 18, 104, 16);
-    hybridEngineButton.setBounds(218, 35, 104, 16);
+    algorithmicEngineButton.setBounds(226, 1, 96, 16);
+    convolutionEngineButton.setBounds(226, 18, 96, 16);
+    hybridEngineButton.setBounds(226, 35, 96, 16);
     reverbTypeLabel.setBounds(325, 1, 112, 13);
     reverbTypeBox.setBounds(325, 15, 112, 26);
     roomSpaceLabel.setBounds(449, 1, 112, 13);
@@ -6635,8 +6647,8 @@ void ExpanseAudioProcessorEditor::resized()
     irFileLabelB.setBounds(391, 28, 127, 17);
     clearIrBButton.setBounds(522, 28, 17, 17);
     exportIrButton.setBounds(545, 13, 26, 26);
-    freezeButton.setBounds(579, 13, 26, 26);
-    freezeModeButton.setBounds(608, 13, 16, 26);
+    freezeButton.setBounds(574, 13, 26, 26);
+    freezeModeButton.setBounds(603, 13, 16, 26);
     const juce::Font viewFont(juce::FontOptions(dca::compactRadio::optionFontSize, juce::Font::bold));
     const int decayWidth = 21 + static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(viewFont, "DECAY")));
     const int waveWidth = 21 + static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(viewFont, "WAVEFORMS")));
@@ -6729,7 +6741,18 @@ void ExpanseAudioProcessorEditor::timerCallback()
     if (sequencerOpen && sequencerPanel != nullptr)
         sequencerPanel->timerTick();
     updateAnimatedParameterDisplays();
-    const bool releaseUsed = expansefx::reverb::usesShapeRelease(processor.getWetShapeSettings().mode);
+    const auto shapeMode = processor.getWetShapeSettings().mode;
+    const bool timeUsed = shapeMode != expansefx::reverb::ShapeMode::natural;
+    if (wetShapeTimeDial->slider.isEnabled() != timeUsed)
+    {
+        wetShapeTimeDial->slider.setEnabled(timeUsed);
+        wetShapeTimeDial->label.setEnabled(timeUsed);
+        wetShapeTimeValue.setEnabled(timeUsed);
+        wetShapeTimeDial->slider.setAlpha(timeUsed ? 1.0f : 0.48f);
+        wetShapeTimeDial->label.setAlpha(timeUsed ? 1.0f : 0.48f);
+        wetShapeTimeValue.setAlpha(timeUsed ? 1.0f : 0.48f);
+    }
+    const bool releaseUsed = expansefx::reverb::usesShapeRelease(shapeMode);
     if (wetShapeReleaseDial->slider.isEnabled() != releaseUsed)
     {
         wetShapeReleaseDial->slider.setEnabled(releaseUsed);
@@ -6755,9 +6778,8 @@ void ExpanseAudioProcessorEditor::timerCallback()
                 .transformedBy(juce::AffineTransform::scale(scale).translated(x, y)).getSmallestIntegerContainer());
         }
     }
-    // While moving, request an actual lower-rate impulse measurement at up
-    // to 10 Hz. Once settled, replace it with the exact host-rate measurement.
-    // Coalesce pending work; do not restart every time a knob changes.
+    // Measure continuously while controls move; coalesce to the latest request.
+    // The worker caches separate preview and full-rate engines.
     const int selectedEngine = processor.getEngineSelection();
     const bool convolutionSelected = selectedEngine != 0;
     if (selectedEngine != lastEngineSelection || lastRoomType != (processor.getReverbType() == expansefx::reverb::Type::room) || lastHallType != (processor.getReverbType() == expansefx::reverb::Type::hall) || lastChamberType != (processor.getReverbType() == expansefx::reverb::Type::chamber) || lastPlateType != (processor.getReverbType() == expansefx::reverb::Type::plate) || lastAmbienceType != (processor.getReverbType() == expansefx::reverb::Type::ambience) || lastVintageType != (processor.getReverbType() == expansefx::reverb::Type::vintage) || lastSpringType != (processor.getReverbType() == expansefx::reverb::Type::spring) || lastShimmerType != (processor.getReverbType() == expansefx::reverb::Type::shimmer) || lastCloudType != (processor.getReverbType() == expansefx::reverb::Type::cloud) || lastGranularType != (processor.getReverbType() == expansefx::reverb::Type::granular) || lastResonatorType != (processor.getReverbType() == expansefx::reverb::Type::resonator) || lastDesignerType != (processor.getReverbType() == expansefx::reverb::Type::designer))
@@ -6765,6 +6787,8 @@ void ExpanseAudioProcessorEditor::timerCallback()
         lastResponseRate = 0;
         updatePresetBrowserVisibility();
     }
+    processor.setImpulsePreviewVisible(isShowing() && convolutionSelected && !presetBrowserOpen && !duckView
+        && !(selectedEngine == 2 && hybridAlgorithmicPage));
     if (isShowing() && convolutionSelected)
     {
         const auto next = processor.getImpulseStatus();
@@ -6794,6 +6818,7 @@ void ExpanseAudioProcessorEditor::timerCallback()
                     && !next.message.startsWith("Preparing") && !next.message.startsWith("Waiting")))
                 information.setText("IR | " + next.message, juce::dontSendNotification);
             irStatusLabel.setText(next.message.contains("Previous IR retained") ? "Edit rejected"
+                : next.preview ? juce::String(next.response.seconds, 2) + " s | Preview"
                 : next.response.seconds > 0.0f ? juce::String(next.response.seconds, 2) + (next.message.containsIgnoreCase("cropped") ? " s | Cropped" : next.message.containsIgnoreCase("valid slot only") ? " s | One slot" : next.message.containsIgnoreCase("Silent IR") ? " s | Silent" : " s | Ready")
                 : next.message.startsWith("Preparing") ? "Preparing..."
                 : next.name.isEmpty() && next.nameB.isEmpty() ? "No WAV loaded"

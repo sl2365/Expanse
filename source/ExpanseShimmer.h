@@ -61,18 +61,19 @@ public:
         for(auto& d:pre) d.prepare(static_cast<std::size_t>(rate*.5f)+4);
         for(auto& d:early) d.prepare(static_cast<std::size_t>(rate*.34f)+4);
         for(std::size_t i=0;i<lines.size();++i)
-            lines[i].prepare(static_cast<std::size_t>(rate*times[i]*8.f)+4);
+            lines[i].prepare(static_cast<std::size_t>(rate*times[i]*11.f)+4);
         for(std::size_t i=0;i<pitch.size();++i)
         {
             pitch[i].prepare(rate,pitchSpans[i],.17f*static_cast<float>(i));
-            shimmerLines[i].prepare(static_cast<std::size_t>(rate*times[i*2]*8.f)+4);
+            shimmerLines[i].prepare(static_cast<std::size_t>(rate*times[i*2]*11.f)+4);
         }
         for(std::size_t i=0;i<diffusers.size();++i)
         {
             diffuserDelay[i]=std::max(1.f,std::round(rate*diffuserTimes[i]));
-            diffusers[i].prepare(static_cast<std::size_t>(diffuserDelay[i])+4);
+            diffusers[i].prepare(static_cast<std::size_t>(diffuserDelay[i]*3.f)+4);
         }
         fast=1.f-std::exp(-1.f/(.020f*rate)); slow=1.f-std::exp(-1.f/(.100f*rate));
+        inputDiffusion.prepare(rate); levelControl.prepare(rate);
         configured=false; setSettings(initial,loTime,hiTime,shift,amount,space); reset();
     }
     void reset() noexcept
@@ -83,6 +84,7 @@ public:
         for(auto& d:diffusers) d.reset();
         for(auto& p:pitch) p.reset();
         for(auto& d:shimmerLines) d.reset();
+        inputDiffusion.reset(); levelControl.reset();
         low.fill(0.f); outputLow.fill(0.f); outputLow2.fill(0.f); current=target;
         pitchAwake=false;
     }
@@ -91,10 +93,10 @@ public:
         if(configured && values==previous && loTime==previousLo && hiTime==previousHi && shift==previousShift && amount==previousAmount && space==previousSpace) return;
         const auto& profile=shimmerProfiles[static_cast<std::size_t>(std::clamp(static_cast<int>(space),0,shimmerSpaceCount-1))];
         const auto pct=[&](std::size_t i){return std::clamp(values[i]*.01f,0.f,1.f);};
-        const float density=pct(4),diff=pct(3),damp=pct(5);
-        const float size=.35f+1.40f*pct(1), rt=std::clamp(values[0],.1f,30.f);
+        const float density=pct(4)+.30f*pct(4)*(1.f-pct(4)),diff=pct(3),damp=pct(5);
+        const float size=acousticSize(pct(1)), rt=std::clamp(values[0],.1f,30.f);
         const float lowRt=std::clamp(rt*loTime*.01f,.05f,30.f);
-        const float highRt=std::clamp(rt*hiTime*.01f*(1.f-.82f*damp)*profile.highRatio,.05f,30.f);
+        const float highRt=std::clamp(rt*hiTime*.01f*(1.f-.82f*damp*damp)*profile.highRatio,.05f,30.f);
         const float mix=std::clamp(amount*.01f,0.f,1.f);
         target.pitchMix=std::abs(shift)<.01f?0.f:mix;
         target.speed=std::pow(2.f,std::clamp(shift,-12.f,12.f)/12.f);
@@ -102,13 +104,13 @@ public:
         target.density=density;
         const float angle=.20f+.585398163f*density;
         target.cosine=std::cos(angle); target.sine=std::sin(angle);
-        target.damp=1.f-std::exp(-6.283185307f*std::min(rate*.4f,2800.f-1700.f*damp)/rate);
+        target.damp=1.f-std::exp(-6.283185307f*std::min(rate*.4f,5200.f-4100.f*damp*damp)/rate);
         const float diffusion=std::clamp(diff+profile.diffusionBias*4.f*diff*(1.f-diff),0.f,1.f);
         target.direct=std::cos(1.570796327f*diffusion); target.diffuse=std::sin(1.570796327f*diffusion);
         const float width=std::clamp(values[6]*.01f*profile.widthScale,0.f,2.f);
         target.width=width; target.widthNorm=width>1.f?std::sqrt(2.f/(1.f+width*width)):1.f;
         target.balance=pct(7);
-        target.earlyLevel=profile.earlyLevel; target.lateLevel=profile.lateLevel;
+        target.earlyLevel=profile.earlyLevel; target.lateLevel=1.12f*profile.lateLevel;
         target.pitchLevel=profile.pitchLevel; target.pitchReturn=profile.pitchReturn; target.wetTrim=profile.wetTrim;
         target.tonePole=1.f-std::exp(-6.283185307f*std::min(rate*.4f,profile.toneHz)/rate); target.toneMix=profile.toneMix;
         for(std::size_t i=0;i<lines.size();++i)
@@ -117,14 +119,16 @@ public:
             const float seconds=target.delay[i]/rate;
             target.gain[i]=std::exp(-6.907755279f*seconds/lowRt);
             target.highGain[i]=std::exp(-6.907755279f*seconds/highRt);
-            target.excite[i]=.18f*(i<2?1.f:(i<4?.4f+.6f*density:.15f+.85f*density));
+            target.excite[i]=.20f*(i<2?1.f:(i<4?.4f+.6f*density:.15f+.85f*density));
         }
+        target.excitation=acousticExcitation(target.gain,target.highGain,.025f,.015f);
         previous=values; previousLo=loTime; previousHi=hiTime; previousShift=shift; previousAmount=amount; previousSpace=space; configured=true;
     }
     Stereo process(float left,float right) noexcept
     {
         const auto smooth=[](float& x,float y,float k){x+=(y-x)*k;};
         smooth(current.size,target.size,slow);
+        smooth(current.excitation,target.excitation,fast);
         current.pre+=std::clamp((target.pre-current.pre)*slow,-.45f,.45f);
         smooth(current.density,target.density,fast); smooth(current.cosine,target.cosine,fast); smooth(current.sine,target.sine,fast);
         smooth(current.damp,target.damp,fast); smooth(current.direct,target.direct,fast); smooth(current.diffuse,target.diffuse,fast);
@@ -153,6 +157,7 @@ public:
             el+=w*(.8f*a+.2f*b); er+=w*(.8f*b+.2f*a);
         }
         early[0].push(l); early[1].push(r);
+        const auto scattered=inputDiffusion.process(l,r,current.diffuse,std::min(current.size,4.f));
         std::array<float,8> v {};
         std::array<float,4> pitchedFeedback {};
         float ll=0.f,lr=0.f;
@@ -185,7 +190,7 @@ public:
                     v[a]=current.cosine*x+current.sine*y; v[b]=current.cosine*y-current.sine*x;
                 }
         for(std::size_t i=0;i<lines.size();++i)
-            lines[i].push(std::clamp(v[i]+current.excite[i]*(l*leftSigns[i]+r*rightSigns[i])*.5f,-32.f,32.f));
+            lines[i].push(std::clamp(v[i]+current.excite[i]*current.excitation*levelControl.excitationGain()*(scattered.left*leftSigns[i]+scattered.right*rightSigns[i])*.5f,-32.f,32.f));
         if(shifting)
         {
             // Normalised four-way Hadamard, with fixed signs to decorrelate the
@@ -199,24 +204,26 @@ public:
         ll*=.353553391f; lr*=.353553391f;
         el*=current.earlyLevel; er*=current.earlyLevel; ll*=current.lateLevel; lr*=current.lateLevel;
         const float wl=el+current.balance*(ll-el),wr=er+current.balance*(lr-er);
-        const auto allpass=[&](std::size_t i,float x){const float d=diffusers[i].read(diffuserDelay[i]);const float y=d-.64f*x;diffusers[i].push(x+.64f*y);return y;};
+        const auto allpass=[&](std::size_t i,float x){const float d=diffusers[i].read(std::max(1.f,diffuserDelay[i]*(.40f+.60f*std::min(current.size,4.f))));const float y=d-.64f*x;diffusers[i].push(x+.64f*y);return y;};
         float dl=wl,dr=wr;
         for(std::size_t i=0;i<4;++i) {dl=allpass(i,dl);dr=allpass(i+4,dr);}
         const float ol=current.direct*wl+current.diffuse*dl,orr=current.direct*wr+current.diffuse*dr;
         const float mid=.5f*(ol+orr),side=.5f*(ol-orr)*current.width;
-        Stereo out {2.f*current.widthNorm*(mid+side)*current.wetTrim,2.f*current.widthNorm*(mid-side)*current.wetTrim};
+        Stereo out {3.15f*current.widthNorm*(mid+side)*current.wetTrim,3.15f*current.widthNorm*(mid-side)*current.wetTrim};
         if(current.toneMix>0.f)
         {
             const auto colour=[&](std::size_t i,float x){outputLow[i]+=current.tonePole*(x-outputLow[i]);outputLow2[i]+=current.tonePole*(outputLow[i]-outputLow2[i]);return x+current.toneMix*(outputLow2[i]-x);};
             out.left=colour(0,out.left); out.right=colour(1,out.right);
         }
         else { outputLow.fill(0.f); outputLow2.fill(0.f); }
-        return out;
+        return levelControl.process(left,right,out);
     }
 private:
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     struct Coefficients
     {
-        float size=1.f,pre=0.f,density=.75f,cosine=1.f,sine=0.f,damp=1.f,direct=1.f,diffuse=0.f,width=1.f,widthNorm=1.f,balance=.7f,pitchMix=0.f,speed=2.f;
+        float excitation=1.f,size=1.f,pre=0.f,density=.75f,cosine=1.f,sine=0.f,damp=1.f,direct=1.f,diffuse=0.f,width=1.f,widthNorm=1.f,balance=.7f,pitchMix=0.f,speed=2.f;
         float earlyLevel=1.f,lateLevel=1.f,pitchLevel=1.f,pitchReturn=1.f,wetTrim=1.f,tonePole=1.f,toneMix=0.f;
         std::array<float,8> delay {},gain {},highGain {},excite {};
     } current,target;

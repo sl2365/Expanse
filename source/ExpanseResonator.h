@@ -17,13 +17,14 @@ public:
     {
         rate = static_cast<float>(std::max(8000.0, sampleRate));
         for (auto& d : pre) d.prepare(static_cast<std::size_t>(rate * .501f) + 4);
-        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * .12f) + 4);
+        for (auto& d : early) d.prepare(static_cast<std::size_t>(rate * .15f) + 4);
         for (std::size_t i=0; i<diff.size(); ++i)
         {
             delays[i] = std::max(1.0f, std::round(rate * diffSeconds[i]));
-            diff[i].prepare(static_cast<std::size_t>(delays[i]) + 4);
+            diff[i].prepare(static_cast<std::size_t>(delays[i] * 4.0f) + 4);
         }
-        for (auto& d : stringBody) d.prepare(static_cast<std::size_t>(rate * .070f) + 4);
+        for (auto& d : stringBody) d.prepare(static_cast<std::size_t>(rate * .10f) + 4);
+        inputDiffusion.prepare(rate); levelControl.prepare(rate);
         bodyPole = 1.0f - std::exp(-6.283185307f * 1300.0f / rate);
         smooth = 1.0f - std::exp(-1.0f / (.025f * rate));
         configured = false;
@@ -38,6 +39,7 @@ public:
         for (auto& m: modes) { m.real = m.imag = 0.0f; m.a=m.ta; m.b=m.tb; m.g=m.tg; }
         for (auto& d : stringBody) d.reset();
         bodyLow.fill(0.0f); bodyCurrent=bodyTarget;
+        inputDiffusion.reset(); levelControl.reset();
         current=target;
     }
     void setSettings(const Settings& values, ResonatorSpace space=ResonatorSpace::harmonic, float lowTime=100.0f, float highTime=100.0f) noexcept
@@ -49,13 +51,14 @@ public:
         const float time=std::clamp(values[0],.1f,30.0f), size=std::clamp(values[1]*.01f,0.0f,1.0f);
         const float density=std::clamp(values[4]*.01f,0.0f,1.0f), damp=std::clamp(values[5]*.01f,0.0f,1.0f);
         const float base=p.base*std::exp2(1.0f-2.0f*size);
+        const float geometry = acousticSize(size);
         for (std::size_t i=0;i<modes.size();++i)
         {
             auto& m=modes[i];
             const float f=std::min(rate*.43f,base*p.ratios[i]);
             const float band=f/(f+700.0f);
             const float lo=std::clamp(time*lowTime*.01f,.05f,30.0f);
-            const float hi=std::clamp(time*highTime*.01f*p.high*(1.0f-.86f*damp),.04f,30.0f);
+            const float hi=std::clamp(time*highTime*.01f*p.high*(1.0f-(space == ResonatorSpace::strings ? .86f : .68f)*damp),.04f,30.0f);
             const float inverseTime=(1.0f-band)/lo+band/hi;
             const float radius=std::min(.999999f,std::exp(-6.907755279f*inverseTime/rate));
             const float angle=6.283185307f*f/rate;
@@ -72,7 +75,7 @@ public:
             const float hi = std::clamp(time*highTime*.01f*(1.0f-.82f*damp),.04f,30.0f);
             for (std::size_t i=0;i<stringBody.size();++i)
             {
-                const float seconds=bodySeconds[i]*(.50f+1.50f*size);
+                const float seconds=bodySeconds[i]*1.25f*geometry;
                 bodyTarget[i]=std::round(rate*seconds);
                 bodyTarget[4+i]=std::exp(-6.907755279f*seconds/lo);
                 bodyTarget[8+i]=std::exp(-6.907755279f*seconds/hi);
@@ -83,12 +86,13 @@ public:
                 bodyLow.fill(0.0f); bodyCurrent=bodyTarget;
             }
         }
-        target={{std::clamp(values[2]*.001f*rate,0.0f,rate*.5f), .35f+size*1.65f, std::clamp(values[3]*.01f,0.0f,1.0f),density,std::clamp(values[6]*.01f,0.0f,2.0f)*p.width,std::clamp(values[7]*.01f,0.0f,1.0f),p.early,p.trim}};
+        target={{std::clamp(values[2]*.001f*rate,0.0f,rate*.5f), 1.175f*geometry, std::clamp(values[3]*.01f,0.0f,1.0f),density,std::clamp(values[6]*.01f,0.0f,2.0f)*p.width,std::clamp(values[7]*.01f,0.0f,1.0f),p.early,p.trim}};
         if (!configured) { current=target; for(auto& m:modes) {m.a=m.ta;m.b=m.tb;m.g=m.tg;} }
         configured=true;
     }
     Stereo process(float l,float r) noexcept
     {
+        const float inputL=l,inputR=r;
         for(std::size_t i=0;i<current.size();++i) current[i]+=smooth*(target[i]-current[i]);
         pre[0].push(l);pre[1].push(r);
         l=pre[0].read(current[0]+1.0f);r=pre[1].read(current[0]+1.0f);
@@ -100,12 +104,15 @@ public:
             const float w=(i<2?1.0f:current[3])*.24f/(1.0f+static_cast<float>(i)*.4f);
             el+=w*early[i%2].read(t); er+=w*early[1-i%2].read(t*1.13f);
         }
+        const bool strings = lastSpace == ResonatorSpace::strings;
+        const auto scattered = strings ? Stereo{l,r} : inputDiffusion.process(l,r,.45f*current[2],current[1]);
+        const float drive = levelControl.excitationGain();
         float ml=0,mr=0;
         for(std::size_t i=0;i<modes.size();++i)
         {
             auto& m=modes[i];
             m.a+=smooth*(m.ta-m.a);m.b+=smooth*(m.tb-m.b);m.g+=smooth*(m.tg-m.g);
-            float x=m.real*m.a-m.imag*m.b+m.g*(i%2==0 ? .8f*l+.2f*r : .2f*l+.8f*r);
+            float x=m.real*m.a-m.imag*m.b+drive*m.g*(i%2==0 ? .8f*scattered.left+.2f*scattered.right : .2f*scattered.left+.8f*scattered.right);
             float y=m.real*m.b+m.imag*m.a;
             const float energy=x*x+y*y;
             if (energy>0.25f) { const float scale=0.5f/std::sqrt(energy); x*=scale; y*=scale; }
@@ -130,7 +137,7 @@ public:
             }
             for (std::size_t i=0;i<4;++i)
             {
-                const float input=(i%2==0?l:r)*.12f;
+                const float input=(i%2==0?l:r)*.12f*drive;
                 const float v=input+.5f*sum-y[i];
                 stringBody[i].push(std::clamp(v,-2.0f,2.0f));
             }
@@ -141,13 +148,14 @@ public:
         for(std::size_t i=0;i<diff.size();++i)
         {
             float& x=i%2==0?dl:dr;
-            const float z=diff[i].read(delays[i]);
+            const float z=diff[i].read(std::max(1.0f,delays[i]*(.4f+.6f*current[1]/1.175f)));
             const float out=z-.57f*x;diff[i].push(x+.57f*out);x=out;
         }
         wl+=current[2]*(dl-wl);wr+=current[2]*(dr-wr);
         const float mid=.5f*(wl+wr),side=.5f*(wl-wr)*current[4];
         const float norm=1.0f/(1.0f+.5f*std::max(0.0f,current[4]-1.0f));
-        return {norm*(mid+side),norm*(mid-side)};
+        const float trim = strings ? 1.35f : 1.65f;
+        return levelControl.process(inputL,inputR,{trim*norm*(mid+side),trim*norm*(mid-side)});
     }
 private:
     struct Profile { float base,high,width,early,trim; std::array<float,16> ratios; };
@@ -170,6 +178,8 @@ private:
     inline static constexpr std::array<float,6> diffSeconds{{.0047f,.0061f,.0097f,.0113f,.0151f,.0179f}};
     inline static constexpr std::array<float,4> earlySeconds{{.0037f,.0083f,.0181f,.0391f}};
     std::array<float,8> current{},target{};
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     Settings last{}; ResonatorSpace lastSpace=ResonatorSpace::harmonic;
     float rate=44100,smooth=1,lastLow=100,lastHigh=100; bool configured=false;
 };

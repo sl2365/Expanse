@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <juce_dsp/juce_dsp.h>
 #include "ExpanseRoomResponse.h"
+#include "ExpanseBackgroundWork.h"
 #include "ExpanseIrDecay.h"
 #include "ExpanseIrTransform.h"
 #include "ExpanseIrWaveform.h"
@@ -41,7 +42,7 @@ public:
         std::shared_ptr<const IrDecayEnergy> decayEnergy;
         IrWaveform originalWaveform, editedWaveform;
         std::uint64_t ticket = 0, revision = 0;
-        bool canExport = false;
+        bool canExport = false, preview = false;
         juce::String exportMessage;
     };
     static_assert(std::atomic<Kernel*>::is_always_lock_free, "IR handoff must be lock-free");
@@ -58,6 +59,7 @@ public:
                    const std::atomic<float>* engine) noexcept
     { shapeValues = values; engineValue = engine; }
     void suspend() noexcept { suspended.store(true, std::memory_order_release); }
+    void setPreviewVisible(bool visible) noexcept { previewVisible.store(visible, std::memory_order_relaxed); }
     bool hasReady() const noexcept { return ready.load(std::memory_order_acquire) != nullptr; }
     // Called only by UI/state restoration and host preparation, never processBlock.
     void request(const juce::File& file, const juce::File& fileB, double rate, int block)
@@ -67,7 +69,7 @@ public:
         desiredFile = file; desiredFileB = fileB; desiredRate = rate; desiredBlock = block;
         suspended.store(rate <= 0 || block <= 0, std::memory_order_release);
         delete ready.exchange(nullptr, std::memory_order_acq_rel);
-        status = {}; preparedValid = false; status.ticket = id; status.name = file.getFileName(); status.nameB = fileB.getFileName();
+        status = {}; previewStatus = {}; previewPending = false; preparedValid = false; status.ticket = id; status.name = file.getFileName(); status.nameB = fileB.getFileName();
         if (file == juce::File{} && fileB == juce::File{}) { pending = false; return; }
         status.message = rate > 0 && block > 0 ? "Preparing impulse response..." : "Waiting for audio engine...";
         pending = rate > 0 && block > 0;
@@ -77,7 +79,7 @@ public:
     Status getStatus() const
     {
         std::lock_guard<std::mutex> lock(mutex);
-        auto result = status;
+        auto result = previewStatus.preview && previewVisible.load(std::memory_order_relaxed) ? previewStatus : status;
         result.canExport = canExportLocked();
         result.exportMessage = exportMessage;
         return result;
@@ -111,7 +113,7 @@ public:
 private:
     bool canExportLocked() const noexcept
     {
-        return preparedValid && !exportBusy && !pending && !suspended.load(std::memory_order_acquire)
+        return preparedValid && !previewPending && !exportBusy && !pending && !suspended.load(std::memory_order_acquire)
             && status.ticket == generation.load() && preparedShape == readShape();
     }
     IrShape readShape() const noexcept
@@ -125,6 +127,7 @@ private:
     }
     void run()
     {
+        const BackgroundWorkScope background;
         juce::AudioBuffer<float> source, sourceB, resampledA, resampledB, composite;
         double sourceRate = 0.0, sourceRateB = 0.0;
         bool filesValid = false;
@@ -134,10 +137,16 @@ private:
         std::uint64_t sourceTicket = 0, revision = 0;
         IrShape attempted = defaultIrShape, observed = defaultIrShape;
         int stablePolls = 0;
+        // One exact, display-only edit at a time. Reuse its samples for the
+        // settled kernel when possible, rather than repeating the IR transform.
+        juce::AudioBuffer<float> previewIr;
+        Status previewMeasured;
+        IrShape previewShape = defaultIrShape;
+        std::uint64_t previewTicket = 0;
         for (;;)
         {
             juce::File file, fileB; double rate = 0; int block = 0; std::uint64_t ticket = 0;
-            bool newFile = false;
+            bool newFile = false, previewOnly = false;
             juce::File exportDestination;
             std::uint64_t requestedExportTicket = 0;
             double desiredExportRate = 0;
@@ -165,10 +174,15 @@ private:
                     shape = readShape();
                     if (shape != observed) { observed = shape; stablePolls = 0; }
                     else stablePolls = std::min(2, stablePolls + 1);
-                    if (stablePolls >= 2 && shape != attempted)
+                    const bool needsEdit = shape != attempted || previewPending;
+                    const bool settled = stablePolls >= 2;
+                    const bool freshPreview = previewTicket != sourceTicket || previewShape != shape;
+                    if (needsEdit && (settled || (freshPreview && previewVisible.load(std::memory_order_relaxed))))
                     {
                         file = desiredFile; fileB = desiredFileB; rate = desiredRate; block = desiredBlock; ticket = sourceTicket;
-                        attempted = shape;
+                        previewOnly = !settled;
+                        if (previewOnly) previewPending = true;
+                        else attempted = shape;
                     }
                 }
             }
@@ -210,6 +224,7 @@ private:
                     resampledA.setSize(0, 0); resampledB.setSize(0, 0); composite.setSize(0, 0);
                     sourceRate = sourceRateB = 0.0; sourceTicket = ticket; cachedBlend = -1.0f;
                     filesValid = false; fileError.clear(); importNotice.clear(); originalWaveform = {};
+                    previewIr.setSize(0, 0); previewMeasured = {}; previewTicket = 0;
                     const auto loadSlot = [&](const juce::File& chosen, auto& samples, double& sampleRate, const char* slot)
                     {
                         if (chosen == juce::File{}) return;
@@ -273,8 +288,34 @@ private:
                     { originalWaveform = IrWaveform::measure(*selected, selectedRate); cachedBlend = blend; }
                     next.originalWaveform = originalWaveform;
                     if (selected->getNumSamples() > 0)
-                        kernel = build(*selected, selectedRate, rate, block, ticket, shape, next);
-                    if (kernel)
+                    {
+                        if (previewOnly)
+                        {
+                            previewIr.setSize(0, 0);
+                            previewMeasured = {};
+                            previewTicket = ticket; previewShape = shape;
+                            previewIr = measureEdit(*selected, selectedRate, rate, shape, next);
+                            previewMeasured = next;
+                        }
+                        else
+                        {
+                            juce::AudioBuffer<float> ir;
+                            if (previewTicket == ticket && previewShape == shape && previewIr.getNumSamples() > 0)
+                            {
+                                ir = std::move(previewIr);
+                                next = previewMeasured;
+                            }
+                            else
+                            {
+                                previewIr.setSize(0, 0);
+                                ir = measureEdit(*selected, selectedRate, rate, shape, next);
+                            }
+                            previewMeasured = {}; previewTicket = 0;
+                            if (ir.getNumSamples() > 0)
+                                kernel = build(std::move(ir), selectedRate, rate, block, ticket, shape, next);
+                        }
+                    }
+                    if (kernel || (previewOnly && previewIr.getNumSamples() > 0))
                     {
                         if (importNotice.isNotEmpty()) next.message += " | " + importNotice;
                         if (source.getNumSamples() > 0 && sourceB.getNumSamples() > 0 && blend > 0.0f && blend < 100.0f
@@ -295,9 +336,24 @@ private:
                 std::lock_guard<std::mutex> lock(mutex);
                 if (stopping) return;
                 if (ticket != generation.load() || suspended.load(std::memory_order_acquire)) continue;
-                // Do not publish outdated edits when the user resumes moving a control.
+                // A preview is display data only. Publish the latest completed
+                // measurement even during movement, never replace the audio kernel.
+                if (previewOnly)
+                {
+                    if (previewIr.getNumSamples() > 0 && next.response.seconds > 0.0f
+                        && previewVisible.load(std::memory_order_relaxed))
+                    {
+                        next.revision = ++revision;
+                        next.preview = true;
+                        previewStatus = next;
+                    }
+                    continue;
+                }
+                // Do not publish outdated kernels when the user resumes moving a control.
                 if (!newFile && shape != readShape())
                 { attempted = shape; attempted[0] = -1.0f; stablePolls = 0; continue; }
+                previewPending = false;
+                previewStatus = {};
                 next.revision = ++revision;
                 if (!kernel && !newFile && status.response.seconds > 0.0f)
                 { next.response = status.response; next.decayEnergy = status.decayEnergy; next.originalWaveform = status.originalWaveform;
@@ -369,8 +425,8 @@ private:
         detail = "Cannot decode WAV. File may be damaged, empty, inaccessible or use an unsupported codec. Try PCM or IEEE float WAV.";
         return false;
     }
-    static std::unique_ptr<Kernel> build(const juce::AudioBuffer<float>& source, double sourceRate,
-                                        double rate, int block, std::uint64_t ticket, IrShape shape, Status& status)
+    static juce::AudioBuffer<float> measureEdit(const juce::AudioBuffer<float>& source, double sourceRate,
+                                                double rate, IrShape shape, Status& status)
     {
         const IrEnvelope envelope(source.getNumSamples(), sourceRate, shape);
         const int limit = irFrameLimit(sourceRate, rate);
@@ -402,6 +458,19 @@ private:
         if (silent) measured.db.fill(-60.0f);
         else for (std::size_t i = 0; i < energy.size(); ++i)
             measured.db[i] = static_cast<float>(std::clamp(10.0 * std::log10(remaining >= 1.0e-20 ? std::max(1.0e-30, energy[i]) / remaining : std::max(1.0e-6, energy[i] / remaining)), -60.0, 0.0));
+        status.response = measured;
+        status.decayEnergy = std::move(decayEnergy);
+        status.editedWaveform = IrWaveform::measure(ir, sourceRate);
+        status.message = juce::String(measured.seconds, 2) + " s | " + (channels == 2 ? "Stereo" : "Mono") + (silent ? " | Silent IR" : " | Normalised");
+        if (cropped) status.message += " | Edited IR cropped to safe duration.";
+        return ir;
+    }
+    static std::unique_ptr<Kernel> build(juce::AudioBuffer<float> ir, double sourceRate,
+                                        double rate, int block, std::uint64_t ticket, IrShape shape, const Status& status)
+    {
+        const int length = ir.getNumSamples(), channels = ir.getNumChannels();
+        const auto& waveform = status.editedWaveform;
+        const bool silent = waveform.peak == 0.0f;
         // Short IRs keep uniform partitioning. For long tails use a larger
         // FFT partition for the delayed portion, retaining zero latency.
         const int head = std::max(1024, 4 * block);
@@ -412,7 +481,6 @@ private:
         // Loading BEFORE prepare makes the first requested IR available when
         // prepare returns. No trim: leading silence and deliberate tails survive.
         using C = juce::dsp::Convolution;
-        const auto waveform = IrWaveform::measure(ir, sourceRate);
         // Avoid float energy underflow/overflow in JUCE normalisation for unusual
         // but finite floating-point files. Preserve the normal input path exactly.
         if (!silent && (waveform.peak < 1.0e-12f || waveform.peak > 1.0e12f))
@@ -422,11 +490,6 @@ private:
         result->dsp.loadImpulseResponse(std::move(ir), sourceRate,
             channels == 2 ? C::Stereo::yes : C::Stereo::no, C::Trim::no, silent ? C::Normalise::no : C::Normalise::yes);
         result->dsp.prepare({ rate, static_cast<juce::uint32>(block), 2 });
-        status.response = measured;
-        status.decayEnergy = std::move(decayEnergy);
-        status.editedWaveform = waveform;
-        status.message = juce::String(measured.seconds, 2) + " s | " + (channels == 2 ? "Stereo" : "Mono") + (silent ? " | Silent IR" : " | Normalised");
-        if (cropped) status.message += " | Edited IR cropped to safe duration.";
         return result;
     }
     std::array<std::atomic<float>*, irShapeParameters.size()> shapeValues {};
@@ -437,7 +500,9 @@ private:
     juce::File desiredFile, desiredFileB;
     double desiredRate = 0;
     int desiredBlock = 0;
-    Status status;
+    Status status, previewStatus;
+    bool previewPending = false;
+    std::atomic<bool> previewVisible { false };
     bool preparedValid = false, exportBusy = false;
     IrShape preparedShape = defaultIrShape, exportShape = defaultIrShape;
     juce::File exportFile;

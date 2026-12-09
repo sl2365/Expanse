@@ -30,7 +30,7 @@ class Granular
     };
     struct Coefficients
     {
-        float size=1, pre=0, diffusion=.75f, density=.75f, damping=1, width=1, balance=.7f, grainLength=1, scatter=1;
+        float excitation=1,size=1, pre=0, diffusion=.75f, density=.75f, damping=1, width=1, balance=.7f, grainLength=1, scatter=1;
         std::array<float,4> gain{}, highGain{};
     } current,target;
 public:
@@ -38,13 +38,14 @@ public:
     {
         rate=static_cast<float>(std::max(8000.0,sampleRate));
         for(auto& d:pre) d.prepare(static_cast<std::size_t>(rate*0.500f)+4);
-        for(auto& d:early) d.prepare(static_cast<std::size_t>(rate*.25f)+4);
+        for(auto& d:early) d.prepare(static_cast<std::size_t>(rate*.33f)+4);
         for(std::size_t i=0;i<tank.size();++i)
-            tank[i].prepare(static_cast<std::size_t>(rate*times[i]*1.55f*1.65f)+4);
-        for(auto& d:history) d.prepare(static_cast<std::size_t>(rate*2.0f)+4);
+            tank[i].prepare(static_cast<std::size_t>(rate*times[i]*2.5f*1.65f)+4);
+        for(auto& d:history) d.prepare(static_cast<std::size_t>(rate*3.0f)+4);
         fast=1-std::exp(-1.0f/(.020f*rate));
         slow=1-std::exp(-1.0f/(.100f*rate));
         bandPole=1.f-std::exp(-6.283185307f*700.f/rate);
+        inputDiffusion.prepare(rate); levelControl.prepare(rate);
         configured=false; setSettings(settings,space,loTime,hiTime,grainSize,scatter); reset();
     }
     void reset() noexcept
@@ -53,6 +54,7 @@ public:
         for(auto& d:early) d.reset();
         for(auto& d:tank) d.reset();
         for(auto& d:history) d.reset();
+        inputDiffusion.reset(); levelControl.reset();
         low.fill(0); bandLow.fill(0); tone.fill(0); current=target; rng=0x91e10da5u;
         for(std::size_t ch=0;ch<2;++ch)
             for(std::size_t i=0;i<4;++i)
@@ -76,7 +78,7 @@ public:
         const auto pct=[&](std::size_t i){return std::clamp(s[i]*.01f,0.f,1.f);};
         if(first || bandChanged || s[0]!=previous[0] || s[1]!=previous[1])
         {
-            target.size=(.45f+1.10f*pct(1))*profile.spacing;
+            target.size=acousticSize(pct(1))*profile.spacing;
             const float rt=std::clamp(s[0],.1f,30.f);
             for(std::size_t i=0;i<tank.size();++i)
             {
@@ -85,11 +87,12 @@ public:
                 target.highGain[i]=std::exp(loss/std::min(30.f,rt*hiRatio));
             }
         }
+        target.excitation=acousticExcitation(target.gain,target.highGain,.025f,.015f);
         target.pre=rate*std::clamp(s[2],0.f,500.0f)*.001f;
-        target.diffusion=pct(3); target.density=std::min(1.f,pct(4)*profile.densityScale);
+        target.diffusion=pct(3); target.density=std::min(1.f,(nextSpace==1?pct(4):std::pow(pct(4),.75f))*profile.densityScale);
         if(first || hiRatio!=previousHi || s[5]!=previous[5])
         {
-            const float d=pct(5),cut=std::min(rate*.45f,18000.f*std::pow(.075f,d)*profile.absorption*hiRatio*hiRatio);
+            const float d=pct(5),cut=std::min(rate*.45f,18000.f*std::pow(.075f,d*d)*profile.absorption*hiRatio*hiRatio);
             target.damping=d==0 && profile.absorption==1.f && hiRatio>=1.f?1.f:1-std::exp(-6.283185307f*cut/rate);
         }
         target.width=std::clamp(s[6]*.01f,0.f,2.f)*profile.width;
@@ -101,6 +104,7 @@ public:
         const auto& profile=granularProfiles[static_cast<std::size_t>(selectedSpace)];
         const auto smooth=[](float& a,float b,float k){a+=(b-a)*k;};
         smooth(current.size,target.size,slow);
+        smooth(current.excitation,target.excitation,fast);
         current.pre+=std::clamp((target.pre-current.pre)*slow,-.45f,.45f);
         smooth(current.diffusion,target.diffusion,fast); smooth(current.density,target.density,fast);
         smooth(current.damping,target.damping,fast); smooth(current.width,target.width,fast);
@@ -129,12 +133,15 @@ public:
         }
         // Energy-preserving Hadamard scattering, damped on each recirculation.
         const float a=fb[0]+fb[1],b=fb[0]-fb[1],c=fb[2]+fb[3],d=fb[2]-fb[3];
-        // Fixed excitation: increasing TIME must not turn down the tail input.
-        constexpr float ex=.40f;
-        tank[0].push(std::clamp(ex*pl+.5f*(a+c),-32.f,32.f));
-        tank[1].push(std::clamp(ex*pr+.5f*(b+d),-32.f,32.f));
-        tank[2].push(std::clamp(ex*pr+.5f*(a-c),-32.f,32.f));
-        tank[3].push(std::clamp(-ex*pl+.5f*(b-d),-32.f,32.f));
+        // Compensate near-unity feedback and actual excessive wet buildup,
+        // without attenuating the recirculating tail.
+        const auto scattered=inputDiffusion.process(pl,pr,.75f*current.diffusion,std::min(current.size,4.f));
+        const float xl=scattered.left,xr=scattered.right;
+        const float ex=.40f*current.excitation*levelControl.excitationGain();
+        tank[0].push(std::clamp(ex*xl+.5f*(a+c),-32.f,32.f));
+        tank[1].push(std::clamp(ex*xr+.5f*(b+d),-32.f,32.f));
+        tank[2].push(std::clamp(ex*xr+.5f*(a-c),-32.f,32.f));
+        tank[3].push(std::clamp(-ex*xl+.5f*(b-d),-32.f,32.f));
         std::array<float,2> late{};
         for(std::size_t ch=0;ch<2;++ch)
         {
@@ -142,26 +149,28 @@ public:
             for(std::size_t i=0;i<4;++i)
             {
                 auto& g=grains[ch][i];
-                // Smooth parabolic window, zero at both boundaries.
-                const float w=4.f*g.phase*(1.f-g.phase)*(i<2?1.f:current.density);
+                // Smoothstep-shaped parabolic window with zero boundary slope.
+                const float window=4.f*g.phase*(1.f-g.phase);
+                const float w=window*window*(3.f-2.f*window)*(i<2?1.f:current.density);
                 if(w>0.f) {weighted+=w*history[ch].read(g.age); weights+=w;}
                 g.phase+=g.step; g.age+=g.ageStep;
                 if(g.phase>=1.f) startGrain(g,0.f);
             }
-            late[ch]=.92f*weighted/std::max(1.f,weights);
+            late[ch]=1.10f*weighted/std::max(1.f,weights);
         }
         history[0].push(.5f*(v[0]-v[1]+v[2]+v[3]));
         history[1].push(.5f*(v[0]+v[1]-v[2]+v[3]));
         el*=profile.earlyLevel; er*=profile.earlyLevel;
         const float l=el+current.balance*(late[0]*profile.lateLevel-el),r=er+current.balance*(late[1]*profile.lateLevel-er);
         const float mid=.5f*(l+r),side=.5f*(l-r)*current.width;
-        Stereo result{2.f*(mid+side)*profile.trim,2.f*(mid-side)*profile.trim};
+        const float widthNorm=current.width>1.f?1.f/(.5f+.5f*current.width):1.f;
+        Stereo result{3.25f*widthNorm*(mid+side)*profile.trim,3.25f*widthNorm*(mid-side)*profile.trim};
         if(profile.toneMix>0.f)
         {
             tone[0]+=toneCoefficient*(result.left-tone[0]); tone[1]+=toneCoefficient*(result.right-tone[1]);
             result.left+=profile.toneMix*(tone[0]-result.left); result.right+=profile.toneMix*(tone[1]-result.right);
         }
-        return result;
+        return levelControl.process(left,right,result);
     }
 private:
     float random() noexcept
@@ -192,6 +201,8 @@ private:
     static constexpr std::array<float,4> times{{.0311f,.0479f,.0637f,.0793f}};
     static constexpr std::array<float,5> earlyTimes{{.0049f,.0117f,.0233f,.0391f,.0569f}};
     static constexpr std::array<float,5> earlyWeights{{.27f,-.20f,.15f,.12f,-.08f}};
+    LateInputDiffusion inputDiffusion;
+    AcousticLevelControl levelControl;
     std::array<DelayLine,2> pre,early,history;
     std::array<DelayLine,4> tank;
     std::array<std::array<Grain,4>,2> grains{};
