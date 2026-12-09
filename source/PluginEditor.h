@@ -277,6 +277,10 @@ private:
     dca::compactRadio::LedLabelToggle algorithmicEngineButton, convolutionEngineButton;
     dca::compactRadio::LedLabelToggle hybridEngineButton;
     Dial* hybridDial = nullptr;
+    Dial* freezeTimeDial = nullptr;
+    Dial* freezeBufferDial = nullptr;
+    dca::compactRadio::LedLabelToggle freezeSyncButton;
+    std::unique_ptr<juce::ParameterAttachment> freezeSyncAttachment;
     SteppedComboBox wetShapeBox;
     juce::Label wetShapeLabel;
     Dial* wetShapeTimeDial = nullptr;
@@ -362,7 +366,7 @@ private:
     juce::Label duckMeterLabel, duckMeterValue, duckSourceLabel;
     dca::compactRadio::LedLabelToggle duckInternalButton, duckExternalButton;
     std::unique_ptr<juce::ParameterAttachment> duckSourceAttachment;
-    bool duckView = false, designerView = false;
+    bool duckView = false, designerView = false, fxView = false;
     float displayedDuckReduction = 0.0f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> wetShapeAttachment;
     SteppedComboBox reverbTypeBox, roomSpaceBox, hallSpaceBox, chamberSpaceBox, plateSpaceBox, ambienceSpaceBox, vintageSpaceBox, springSpaceBox, shimmerSpaceBox, cloudSpaceBox, granularSpaceBox, resonatorSpaceBox;
@@ -372,11 +376,9 @@ private:
     juce::ToggleButton exportIrButton;
     bool hybridAlgorithmicPage = true;
     dca::compactRadio::LedLabelToggle irDecayButton, irWaveformsButton;
-    int irView = 0; // 0: decay, 1: overlaid original and edited waveforms
+    juce::ToggleButton irFxButton { "FX" };
+    int irView = 0; // 0: decay, 1: waveforms; FX is an independent panel toggle
     juce::ToggleButton irReverseButton { "REVERSE" };
-    juce::Label chorusModeLabel;
-    dca::compactRadio::LedLabelToggle chorusIrButton, chorusLiveButton;
-    std::unique_ptr<juce::ParameterAttachment> chorusModeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> irReverseAttachment;
     class IrFilenameLabel final : public juce::Label
     {

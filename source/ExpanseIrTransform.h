@@ -1,7 +1,7 @@
 #pragma once
 #include "ExpanseIrTone.h"
 #include "ExpanseIrMod.h"
-#include "ExpanseIrCharacter.h"
+#include "ExpanseIrEnhance.h"
 #include <vector>
 #include <cstdint>
 #include <utility>
@@ -159,13 +159,53 @@ inline int transformedIrLength(int cropped, IrShape settings) noexcept
     return std::max(1, int(std::lround(double(cropped) * (settings[4] * 0.01) / std::exp2(settings[3] / 12.0))));
 }
 
+// Reserve room for intentional leading silence within the existing memory budget.
+inline int irPreDelayFrames(double rate, IrShape settings, int maximumFrames) noexcept
+{
+    const double frames = std::round(rate * 0.001 * sanitiseIrShape(settings)[irPreDelayIndex]);
+    return static_cast<int>(std::clamp(frames, 0.0, double(std::max(0, maximumFrames - 1))));
+}
+
+// WAVs contain no labelled early/late stems. Estimate the arrival from a
+// stereo-linked -60 dB relative onset, then crossfade between regions.
+// Short responses use a proportionally shorter transition. Neutral is exact.
+template<class Buffer> void applyIrEarlyLate(Buffer& ir, double rate, float balance)
+{
+    if (balance == 50.0f) return;
+    const int n = ir.getNumSamples(), channels = ir.getNumChannels();
+    if (n <= 0) return;
+    float peak = 0.0f;
+    for (int c = 0; c < channels; ++c)
+        for (int i = 0; i < n; ++i) peak = std::max(peak, std::abs(ir.getReadPointer(c)[i]));
+    if (peak <= 0.0f) return;
+    int onset = 0;
+    for (; onset < n; ++onset)
+    {
+        bool found = false;
+        for (int c = 0; c < channels; ++c)
+            found = found || std::abs(ir.getReadPointer(c)[onset]) >= peak * 0.001f;
+        if (found) break;
+    }
+    const double split = std::min(rate * 0.080, (n - 1 - onset) * 0.35);
+    const double halfWidth = std::max(1.0, std::min(rate * 0.030, split * 0.5));
+    const float late = balance * 0.02f, early = 2.0f - late;
+    for (int i = 0; i < n; ++i)
+    {
+        const float t = split <= 0.0 ? 0.0f : static_cast<float>(std::clamp((i - onset - split + halfWidth) / (2.0 * halfWidth), 0.0, 1.0));
+        const float blend = t * t * (3.0f - 2.0f * t);
+        const float gain = early + (late - early) * blend;
+        for (int c = 0; c < channels; ++c) ir.getWritePointer(c)[i] *= gain;
+    }
+}
+
 // Keep the original v0.1.9 envelope path exact when new controls are neutral.
 // Crop first, transform, reverse, then shape the resulting duration.
 template<class Buffer> Buffer editIr(const Buffer& source, double rate, IrShape settings, int maximumFrames = 2147483647)
 {
     settings = sanitiseIrShape(settings);
     const double factor = (settings[4] * 0.01) / std::exp2(settings[3] / 12.0);
-    const int cropLimit = static_cast<int>(std::floor(maximumFrames / std::max(1.0, factor)));
+    const int preDelay = irPreDelayFrames(rate, settings, maximumFrames);
+    const int cropLimit = static_cast<int>(std::floor((maximumFrames - preDelay) / std::max(1.0, factor)));
     const IrEnvelope original(source.getNumSamples(), rate, settings, cropLimit);
     const int channels = source.getNumChannels();
     Buffer ir(channels, original.length);
@@ -202,12 +242,22 @@ template<class Buffer> Buffer editIr(const Buffer& source, double rate, IrShape 
             else envelope.release = std::max(envelope.release, fade);
         }
     }
+    applyIrEnhancement(ir, rate, settings);
     applyIrTone(ir, rate, settings);
-    applyIrMod(ir, rate, settings);
-    applyIrCharacter(ir, rate, settings);
+    applyIrWidth(ir, rate, settings);
     if (envelope.attack || envelope.release)
         for (int c = 0; c < ir.getNumChannels(); ++c)
             for (int i = 0; i < envelope.length; ++i) ir.getWritePointer(c)[i] *= envelope.gain(i);
+    applyIrEarlyLate(ir, rate, settings[irEarlyLateIndex]);
+    if (preDelay > 0)
+    {
+        // Keep the total bounded even for extremely short, stretched IRs.
+        const int retained = std::min(ir.getNumSamples(), maximumFrames - preDelay);
+        Buffer delayed(channels, preDelay + retained);
+        delayed.clear();
+        for (int c = 0; c < channels; ++c) delayed.copyFrom(c, preDelay, ir, c, 0, retained);
+        return delayed;
+    }
     return ir;
 }
 }

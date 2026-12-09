@@ -7,7 +7,11 @@ namespace expansefx::reverb
 {
 // Real quantiser bit counts, plus one explicit bypass position.
 inline constexpr float irBitsMin = 4.0f, irBitsMax = 24.0f, irBitsOff = 25.0f;
-inline constexpr std::array<ParameterSpec, 21> irShapeParameters {{
+// Retain the internal array slot so all existing control/target indices stay fixed.
+inline constexpr std::size_t retiredFxModeIndex = 14;
+inline constexpr std::size_t irDiffusionIndex = 21, irDensityIndex = 22;
+inline constexpr std::size_t irPreDelayIndex = 23, irEarlyLateIndex = 24;
+inline constexpr std::array<ParameterSpec, 25> irShapeParameters {{
     { "irLength", "IR Length", "LENGTH", "Retain this percentage of the original WAV duration.", "%", 1.0f, 100.0f, 0.1f, 100.0f, 50.0f, 1 },
     { "irAttack", "IR Attack", "ATTACK", "Fade in over this percentage of the retained response.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irRelease", "IR Release", "RELEASE", "Fade out over this percentage of the retained response.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
@@ -18,20 +22,24 @@ inline constexpr std::array<ParameterSpec, 21> irShapeParameters {{
     { "irHighCut", "IR High Cut", "HI CUT", "Remove treble from the IR; 20000 Hz bypasses the filter.", "Hz", 1000.0f, 20000.0f, 1.0f, 20000.0f, 5000.0f, 0 },
     { "irLowEq", "IR Low EQ", "LO EQ", "Boost or cut the IR bass with a 250 Hz shelf.", "dB", -12.0f, 12.0f, 0.1f, 0.0f, 0.0f, 1 },
     { "irHighEq", "IR High EQ", "HI EQ", "Boost or cut the IR treble with a 4 kHz shelf.", "dB", -12.0f, 12.0f, 0.1f, 0.0f, 0.0f, 1 },
-    { "irChorus", "IR Chorus", "CHORUS", "Blend stereo chorus into the IR or live wet reverb; zero bypasses it.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
-    { "irModRate", "IR Modulation Rate", "RATE", "Set the chorus modulation speed.", "Hz", 0.05f, 5.0f, 0.01f, 0.7f, 0.7f, 2 },
-    { "irModDepth", "IR Modulation Depth", "DEPTH", "Set the chorus delay modulation depth.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "irChorus", "FX Chorus", "CHORUS", "Blend stereo chorus into the shared wet reverb after Hybrid balance; zero bypasses it.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
+    { "irModRate", "FX Modulation Rate", "RATE", "Set the chorus modulation speed.", "Hz", 0.05f, 5.0f, 0.01f, 0.7f, 0.7f, 2 },
+    { "irModDepth", "FX Modulation Depth", "DEPTH", "Set the chorus delay modulation depth.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
     { "irWidth", "IR Width", "WIDTH", "Adjust stereo IR side level; 100% is unchanged.", "%", 0.0f, 200.0f, 0.1f, 100.0f, 100.0f, 1 },
-    { "irChorusMode", "FX Mode", "FX MODE", "Choose fixed IR effects or live wet-signal chorus and character processing.", "", 0.0f, 1.0f, 1.0f, 1.0f, 0.5f, 0 },
-    { "irDrive", "IR Drive", "DRIVE", "Saturate the IR or live wet signal; zero bypasses saturation.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
-    { "irBits", "IR Bits", "BITS", "Reduce IR or live wet-signal bit depth from 24 to 4 bits; OFF bypasses quantisation.", "bit", irBitsMin, irBitsOff, 1.0f, irBitsOff, 14.5f, 0 },
-    { "irLoFi", "IR Lo-Fi", "LO-FI", "Reduce IR or live wet-signal sample rate; zero bypasses it.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
+    { "irChorusMode", "Retired FX Mode", "", "Unused legacy slot; not exposed as a parameter.", "", 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0 },
+    { "irDrive", "FX Drive", "DRIVE", "Saturate the wet signal; zero bypasses saturation.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
+    { "irBits", "FX Bits", "BITS", "Reduce wet-signal bit depth from 24 to 4 bits; OFF bypasses quantisation.", "bit", irBitsMin, irBitsOff, 1.0f, irBitsOff, 14.5f, 0 },
+    { "irLoFi", "FX Lo-Fi", "LO-FI", "Reduce wet-signal sample rate; zero bypasses it.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irStart", "IR Start", "START", "Skip this percentage of the original WAV before retaining LENGTH.", "%", 0.0f, 99.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irCurve", "IR Curve", "CURVE", "Shape attack and release fades; zero is linear.", "%", -100.0f, 100.0f, 0.1f, 0.0f, 0.0f, 1 },
-    { "irBlend", "IR Blend", "BLEND", "Mix WAV A and B before shared IR editing; 0% is A, 100% is B.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 }
+    { "irBlend", "IR Blend", "BLEND", "Mix WAV A and B before shared IR editing; 0% is A, 100% is B.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
+    { "irDiffusion", "IR Diffusion", "DIFF", "Smooth the IR with short, progressively scattered reflections; zero preserves the original response.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
+    { "irDensity", "IR Density", "DENS", "Fill sparse reflection gaps with a dense short reflection network; zero bypasses enhancement.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
+    { "irPreDelay", "IR Pre-Delay", "PRE-DLY", "Add silence before the edited IR; 0 ms preserves its original timing.", "ms", 0.0f, 500.0f, 0.1f, 0.0f, 30.0f, 1 },
+    { "irEarlyLate", "IR Early / Late", "ELY/LT", "Balance early reflections and the late tail of the edited IR; 50% is unchanged.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 }
 }};
-// These six effects already have live wet-signal implementations. Only these
-// IR controls are sequencer targets; never modulate the worker's kernel inputs.
+// These six effects already have live wet-signal implementations. These shared FX
+// controls are sequencer targets; never modulate the worker's kernel inputs.
 inline constexpr std::array<std::size_t, 6> liveIrTargetIndices {{ 10, 11, 12, 15, 16, 17 }};
 inline constexpr bool isLiveIrTargetIndex(std::size_t index) noexcept
 {
@@ -41,7 +49,7 @@ inline constexpr bool isLiveIrTargetIndex(std::size_t index) noexcept
 }
 struct IrRandomRange { std::size_t index; float minimum, maximum; };
 // Conservative one-shot ranges for the eighteen IR editing knobs. Exclude
-// WAV selection, blend, reverse, FX mode, shared shaping and output levels.
+// WAV selection, blend, reverse, shared shaping and output levels.
 inline constexpr std::array<IrRandomRange, 18> irRandomRanges {{
     {0, 65.0f, 100.0f}, {1, 0.0f, 12.0f}, {2, 0.0f, 35.0f},
     {3, -3.0f, 3.0f}, {4, 85.0f, 115.0f}, {6, 20.0f, 250.0f},
@@ -51,13 +59,13 @@ inline constexpr std::array<IrRandomRange, 18> irRandomRanges {{
     {17, 0.0f, 15.0f}, {18, 0.0f, 12.0f}, {19, -35.0f, 35.0f}
 }};
 using IrShape = std::array<float, irShapeParameters.size()>;
-inline constexpr IrShape defaultIrShape {{ 100.0f, 0.0f, 0.0f, 0.0f, 100.0f, 0.0f, 20.0f, 20000.0f, 0.0f, 0.0f, 0.0f, 0.7f, 50.0f, 100.0f, 1.0f, 0.0f, irBitsOff, 0.0f, 0.0f, 0.0f, 0.0f }};
+inline constexpr IrShape defaultIrShape {{ 100.0f, 0.0f, 0.0f, 0.0f, 100.0f, 0.0f, 20.0f, 20000.0f, 0.0f, 0.0f, 0.0f, 0.7f, 50.0f, 100.0f, 1.0f, 0.0f, irBitsOff, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 50.0f }};
 inline IrShape sanitiseIrShape(IrShape shape) noexcept
 {
     for (std::size_t i = 0; i < shape.size(); ++i)
         shape[i] = std::isfinite(shape[i]) ? std::clamp(shape[i], irShapeParameters[i].minimum, irShapeParameters[i].maximum) : defaultIrShape[i];
     shape[5] = shape[5] >= 0.5f ? 1.0f : 0.0f;
-    shape[14] = shape[14] >= 0.5f ? 1.0f : 0.0f;
+    shape[retiredFxModeIndex] = 1.0f;
     shape[16] = std::round(shape[16]);
     return shape;
 }
@@ -65,12 +73,7 @@ inline IrShape sanitiseIrShape(IrShape shape) noexcept
 inline IrShape kernelIrShape(IrShape shape) noexcept
 {
     shape = sanitiseIrShape(shape);
-    if (shape[14] >= 0.5f)
-    { shape[15] = 0.0f; shape[16] = irBitsOff; shape[17] = 0.0f; }
-    if (shape[14] >= 0.5f || shape[10] == 0.0f)
-    {
-        shape[10] = 0.0f; shape[11] = defaultIrShape[11]; shape[12] = defaultIrShape[12]; shape[14] = 1.0f;
-    }
+    for (const auto index : liveIrTargetIndices) shape[index] = defaultIrShape[index];
     return shape;
 }
 struct IrEnvelope

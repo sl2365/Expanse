@@ -8,8 +8,8 @@
 #include "ExpanseWetFreeze.h"
 #include <limits>
 #include "ExpanseConvolution.h"
-#include "ExpanseLiveChorus.h"
-#include "ExpanseLiveCharacter.h"
+#include "ExpanseConvolutionLevel.h"
+#include "ExpanseGlobalFx.h"
 #include "ThemePalette.h"
 #include <array>
 #include <cstdint>
@@ -170,6 +170,9 @@ private:
         std::atomic<float>* reverbEngine = nullptr;
         std::atomic<float>* hybridBalance = nullptr;
         std::atomic<float>* wetFreeze = nullptr;
+        std::atomic<float>* wetFreezeTime = nullptr;
+        std::atomic<float>* wetFreezeBuffer = nullptr;
+        std::atomic<float>* wetFreezeSync = nullptr;
         std::atomic<float>* wetShape = nullptr;
         std::atomic<float>* wetShapeTime = nullptr;
         std::atomic<float>* wetShapeRelease = nullptr;
@@ -231,12 +234,15 @@ private:
     expansefx::reverb::Algorithmic reverb;
     expansefx::reverb::WetShape wetShape;
     expansefx::reverb::WetFreeze wetFreeze;
+    expansefx::reverb::FreezeDuration freezeDuration;
+    // Generation-tagged message-thread acknowledgement of an audio-thread expiry.
+    std::atomic<std::uint32_t> freezeGeneration { 1 }, freezeExpiredGeneration { 0 };
     std::atomic<bool> freezeResetRequested { false };
     expansefx::reverb::WetDucking wetDucking;
     std::atomic<float> duckingReduction { 0.0f };
     expansefx::reverb::ConvolutionLoader convolution;
-    expansefx::reverb::LiveChorus liveChorus;
-    expansefx::reverb::LiveCharacter liveCharacter;
+    expansefx::reverb::ConvolutionLevel convolutionLevel;
+    expansefx::reverb::GlobalFx globalFx;
     void requestImpulseFromState();
     // Active routing: 0 algorithmic, 1 convolution, 2 dry, 3 hybrid.
     int activeEngine = 0;

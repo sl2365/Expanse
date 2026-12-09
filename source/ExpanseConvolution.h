@@ -3,6 +3,8 @@
 #include <juce_dsp/juce_dsp.h>
 #include "ExpanseRoomResponse.h"
 #include "ExpanseBackgroundWork.h"
+#include "ExpanseConvolutionHandoff.h"
+#include "ExpanseConvolutionWorkBudget.h"
 #include "ExpanseIrDecay.h"
 #include "ExpanseIrTransform.h"
 #include "ExpanseIrWaveform.h"
@@ -33,7 +35,6 @@ public:
         juce::AudioBuffer<float> wet;
         std::vector<float> gate;
         std::uint64_t ticket;
-        bool bakedChorus = false, bakedCharacter = false;
     };
     struct Status
     {
@@ -52,7 +53,6 @@ public:
         { std::lock_guard<std::mutex> lock(mutex); stopping = true; }
         wake.notify_one();
         if (worker.joinable()) worker.join();
-        delete ready.exchange(nullptr); delete retired.exchange(nullptr); delete active;
     }
     // Bound once before any worker starts; APVTS owns these atomics longer than this loader.
     void bindShape(const std::array<std::atomic<float>*, irShapeParameters.size()>& values,
@@ -60,7 +60,6 @@ public:
     { shapeValues = values; engineValue = engine; }
     void suspend() noexcept { suspended.store(true, std::memory_order_release); }
     void setPreviewVisible(bool visible) noexcept { previewVisible.store(visible, std::memory_order_relaxed); }
-    bool hasReady() const noexcept { return ready.load(std::memory_order_acquire) != nullptr; }
     // Called only by UI/state restoration and host preparation, never processBlock.
     void request(const juce::File& file, const juce::File& fileB, double rate, int block)
     {
@@ -68,7 +67,7 @@ public:
         const auto id = generation.fetch_add(1, std::memory_order_acq_rel) + 1;
         desiredFile = file; desiredFileB = fileB; desiredRate = rate; desiredBlock = block;
         suspended.store(rate <= 0 || block <= 0, std::memory_order_release);
-        delete ready.exchange(nullptr, std::memory_order_acq_rel);
+        handoff.publish(nullptr);
         status = {}; previewStatus = {}; previewPending = false; preparedValid = false; status.ticket = id; status.name = file.getFileName(); status.nameB = fileB.getFileName();
         if (file == juce::File{} && fileB == juce::File{}) { pending = false; return; }
         status.message = rate > 0 && block > 0 ? "Preparing impulse response..." : "Waiting for audio engine...";
@@ -92,42 +91,43 @@ public:
             || destination == desiredFile || destination == desiredFileB || destination.exists())
             return juce::Result::fail("Choose a new WAV filename; existing files are not overwritten.");
         exportFile = destination; exportTicket = generation.load(); exportShape = preparedShape; exportRate = desiredRate;
+        const auto fx = readBaseShape();
+        for (const auto index : liveIrTargetIndices) exportShape[index] = fx[index];
         exportBusy = true; exportMessage = "Exporting IR...";
         wake.notify_one();
         return juce::Result::ok();
     }
     std::uint64_t requestedTicket() const noexcept { return generation.load(std::memory_order_acquire); }
-    // Audio thread only. The worker may replace unpublished ready kernels but
-    // never touches the active kernel. A one-element retirement slot prevents
-    // destruction or memory allocation in this handoff on the audio thread.
-    void adoptReady() noexcept
-    {
-        if (retired.load(std::memory_order_acquire) != nullptr) return;
-        if (auto* next = ready.exchange(nullptr, std::memory_order_acq_rel))
-        {
-            auto* old = active; active = next;
-            if (old != nullptr) retired.store(old, std::memory_order_release);
-        }
-    }
-    Kernel* current() const noexcept { return active; }
+    // Audio/lifecycle thread only; worker publication and collection remain separate.
+    void adoptReady() noexcept { handoff.adoptReady(); }
+    void beginEditTransition(std::uint64_t ticket, double rate) noexcept { handoff.beginEdit(ticket, rate); }
+    void cancelTransition() noexcept { handoff.cancelTransition(); }
+    Kernel* current() const noexcept { return handoff.current(); }
+    Kernel* outgoing() const noexcept { return handoff.outgoing(); }
+    int transitionRemaining() const noexcept { return handoff.remaining(); }
+    void noteTransitionChunk() noexcept { handoff.noteProcessedChunk(); }
+    void blendTransition(float& left, float& right, float oldLeft, float oldRight) noexcept
+    { handoff.blend(left, right, oldLeft, oldRight); }
 private:
     bool canExportLocked() const noexcept
     {
         return preparedValid && !previewPending && !exportBusy && !pending && !suspended.load(std::memory_order_acquire)
             && status.ticket == generation.load() && preparedShape == readShape();
     }
-    IrShape readShape() const noexcept
+    IrShape readBaseShape() const noexcept
     {
         auto result = defaultIrShape;
         for (std::size_t i = 0; i < result.size(); ++i)
             if (shapeValues[i] != nullptr) result[i] = shapeValues[i]->load(std::memory_order_relaxed);
         // The blend has no effect with only one selected WAV.
         if (desiredFile == juce::File{} || desiredFileB == juce::File{}) result[20] = 0.0f;
-        return kernelIrShape(result);
+        return sanitiseIrShape(result);
     }
+    IrShape readShape() const noexcept { return kernelIrShape(readBaseShape()); }
     void run()
     {
         const BackgroundWorkScope background;
+        ConvolutionWorkBudget workBudget;
         juce::AudioBuffer<float> source, sourceB, resampledA, resampledB, composite;
         double sourceRate = 0.0, sourceRateB = 0.0;
         bool filesValid = false;
@@ -177,7 +177,9 @@ private:
                     const bool needsEdit = shape != attempted || previewPending;
                     const bool settled = stablePolls >= 2;
                     const bool freshPreview = previewTicket != sourceTicket || previewShape != shape;
-                    if (needsEdit && (settled || (freshPreview && previewVisible.load(std::memory_order_relaxed))))
+                    const bool workAllowed = workBudget.mayStart(ConvolutionWorkBudget::Clock::now(),
+                        handoff.busyForWorker(), handoff.workerProgress());
+                    if (workAllowed && needsEdit && (settled || (freshPreview && previewVisible.load(std::memory_order_relaxed))))
                     {
                         file = desiredFile; fileB = desiredFileB; rate = desiredRate; block = desiredBlock; ticket = sourceTicket;
                         previewOnly = !settled;
@@ -186,7 +188,7 @@ private:
                     }
                 }
             }
-            delete retired.exchange(nullptr, std::memory_order_acq_rel);
+            handoff.collect();
             if (exportDestination != juce::File{})
             {
                 juce::String message = "IR export cancelled: response changed. Try again when ready.";
@@ -203,7 +205,8 @@ private:
                         { selected = &sourceB; selectedRate = sourceRateB; }
                         else if (sourceB.getNumSamples() > 0 && blend > 0.0f)
                         { selected = &composite; selectedRate = std::max(sourceRate, sourceRateB); }
-                        auto edited = editIr(*selected, selectedRate, requestedExportShape, irFrameLimit(selectedRate, desiredExportRate));
+                        auto edited = editIr(*selected, selectedRate, kernelIrShape(requestedExportShape), irFrameLimit(selectedRate, desiredExportRate));
+                        renderIrExportFx(edited, selectedRate, requestedExportShape);
                         message = saveExport(exportDestination, edited, selectedRate)
                             ? "IR exported: " + exportDestination.getFileName()
                             : juce::String("IR export failed. Choose a new writable WAV filename.");
@@ -214,6 +217,7 @@ private:
                 continue;
             }
             if (ticket == 0) continue;
+            const auto workStart = ConvolutionWorkBudget::Clock::now();
             Status next; next.ticket = ticket; next.name = file.getFileName(); next.nameB = fileB.getFileName();
             std::unique_ptr<Kernel> kernel;
             try
@@ -312,7 +316,39 @@ private:
                             }
                             previewMeasured = {}; previewTicket = 0;
                             if (ir.getNumSamples() > 0)
-                                kernel = build(std::move(ir), selectedRate, rate, block, ticket, shape, next);
+                            {
+                                // A long transform may finish after another knob move.
+                                // Keep its measured preview but avoid an already-obsolete
+                                // FFT build. The final publication check below still handles
+                                // changes that occur during the actual FFT preparation.
+                                if (!newFile)
+                                {
+                                    std::lock_guard<std::mutex> lock(mutex);
+                                    if (stopping) return;
+                                    if (ticket != generation.load() || suspended.load(std::memory_order_acquire))
+                                    {
+                                        workBudget.completed(workStart, ConvolutionWorkBudget::Clock::now());
+                                        continue;
+                                    }
+                                    if (shape != readShape())
+                                    {
+                                        previewIr = std::move(ir);
+                                        previewMeasured = next;
+                                        previewTicket = ticket; previewShape = shape;
+                                        previewPending = true;
+                                        attempted = shape; attempted[0] = -1.0f; stablePolls = 0;
+                                        if (previewVisible.load(std::memory_order_relaxed))
+                                        {
+                                            next.revision = ++revision;
+                                            next.preview = true;
+                                            previewStatus = next;
+                                        }
+                                        workBudget.completed(workStart, ConvolutionWorkBudget::Clock::now());
+                                        continue;
+                                    }
+                                }
+                                kernel = build(std::move(ir), selectedRate, rate, block, ticket, next);
+                            }
                         }
                     }
                     if (kernel || (previewOnly && previewIr.getNumSamples() > 0))
@@ -332,6 +368,7 @@ private:
                 if (newFile) filesValid = false;
                 next.message = "Unable to prepare this impulse response."; next.response = {};
             }
+            workBudget.completed(workStart, ConvolutionWorkBudget::Clock::now());
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 if (stopping) return;
@@ -362,7 +399,7 @@ private:
                 if (preparedValid) preparedShape = shape;
                 status = next;
                 if (kernel || newFile)
-                    delete ready.exchange(kernel.release(), std::memory_order_acq_rel);
+                    handoff.publish(kernel.release());
             }
         }
     }
@@ -430,7 +467,7 @@ private:
     {
         const IrEnvelope envelope(source.getNumSamples(), sourceRate, shape);
         const int limit = irFrameLimit(sourceRate, rate);
-        const bool cropped = transformedIrLength(envelope.length, shape) > limit;
+        const bool cropped = transformedIrLength(envelope.length, shape) > limit - irPreDelayFrames(sourceRate, shape, limit);
         auto ir = editIr(source, sourceRate, shape, limit);
         const int length = ir.getNumSamples(), channels = ir.getNumChannels();
         std::array<double, Response::bins> energy {};
@@ -466,7 +503,7 @@ private:
         return ir;
     }
     static std::unique_ptr<Kernel> build(juce::AudioBuffer<float> ir, double sourceRate,
-                                        double rate, int block, std::uint64_t ticket, IrShape shape, const Status& status)
+                                        double rate, int block, std::uint64_t ticket, const Status& status)
     {
         const int length = ir.getNumSamples(), channels = ir.getNumChannels();
         const auto& waveform = status.editedWaveform;
@@ -476,8 +513,6 @@ private:
         const int head = std::max(1024, 4 * block);
         const int partitionHead = length * rate / sourceRate >= std::max(4096, 4 * head) ? head : 0;
         auto result = std::make_unique<Kernel>(block, ticket, partitionHead);
-        result->bakedChorus = shape[14] < 0.5f && shape[10] > 0.0f;
-        result->bakedCharacter = shape[15] > 0.0f || shape[16] < irBitsOff || shape[17] > 0.0f;
         // Loading BEFORE prepare makes the first requested IR available when
         // prepare returns. No trim: leading silence and deliberate tails survive.
         using C = juce::dsp::Convolution;
@@ -511,8 +546,7 @@ private:
     juce::String exportMessage;
     std::atomic<std::uint64_t> generation { 0 };
     std::atomic<bool> suspended { true };
-    std::atomic<Kernel*> ready { nullptr }, retired { nullptr };
-    Kernel* active = nullptr;
+    ConvolutionHandoff<Kernel> handoff;
     std::thread worker;
 };
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Expanse VERSION 1.82.0 LANGUAGES C CXX)
+project(Expanse VERSION 1.83.2 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -36,7 +36,7 @@ juce_add_binary_data(ExpanseResources SOURCES ${ARTWORK_SOURCES})
 
 juce_generate_juce_header(Expanse)
 target_sources(Expanse PRIVATE
-    PluginProcessor.cpp PluginProcessor.h ExpanseReverbParameters.h ExpanseRoom.h ExpanseHall.h ExpanseChamber.h ExpansePlate.h ExpanseAmbience.h ExpanseVintage.h ExpanseSpring.h ExpanseWetShape.h ExpanseDucking.h ExpanseWetFreeze.h ExpanseShimmer.h ExpanseCloud.h ExpanseGranular.h ExpanseResonator.h ExpanseDesigner.h ExpanseAlgorithmic.h ExpanseAlgorithmicTone.h ExpanseAlgorithmicModulation.h ExpanseRoomResponse.h ExpanseBackgroundWork.h ExpanseConvolution.h ExpanseIrImport.h ExpanseIrWaveform.h ExpanseIrDecay.h ExpanseIrExport.h ExpanseIrShape.h ExpanseIrTransform.h ExpanseIrTone.h ExpanseIrMod.h ExpanseIrCharacter.h ExpanseLiveChorus.h ExpanseLiveCharacter.h
+    PluginProcessor.cpp PluginProcessor.h ExpanseReverbParameters.h ExpanseRoom.h ExpanseHall.h ExpanseChamber.h ExpansePlate.h ExpanseAmbience.h ExpanseVintage.h ExpanseSpring.h ExpanseWetShape.h ExpanseDucking.h ExpanseWetFreeze.h ExpanseShimmer.h ExpanseCloud.h ExpanseGranular.h ExpanseResonator.h ExpanseDesigner.h ExpanseAlgorithmic.h ExpanseAlgorithmicTone.h ExpanseAlgorithmicModulation.h ExpanseRoomResponse.h ExpanseBackgroundWork.h ExpanseConvolution.h ExpanseConvolutionHandoff.h ExpanseConvolutionWorkBudget.h ExpanseConvolutionLevel.h ExpanseIrImport.h ExpanseIrWaveform.h ExpanseIrDecay.h ExpanseIrExport.h ExpanseIrShape.h ExpanseIrTransform.h ExpanseIrTone.h ExpanseIrMod.h ExpanseLiveChorus.h ExpanseLiveCharacter.h ExpanseGlobalFx.h
     PluginEditor.cpp PluginEditor.h MidiLearnIcon.h InterfaceStateLogic.h
     ThemePalette.h ComponentThemeEditor.h
     ExpanseSequencer.h)

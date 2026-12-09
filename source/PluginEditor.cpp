@@ -3722,35 +3722,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
                 processor.parameters, spec.id, irReverseButton);
             continue;
         }
-        if (i == 14)
-        {
-            chorusModeLabel.setText("FX MODE", juce::dontSendNotification);
-            dca::compactRadio::configureHeading(chorusModeLabel);
-            chorusModeLabel.setName(spec.name);
-            setStripHelp(chorusModeLabel, spec.help);
-            content.addChildComponent(chorusModeLabel);
-            chorusIrButton.setButtonText("IR"); chorusLiveButton.setButtonText("LIVE");
-            for (auto* button : { &chorusIrButton, &chorusLiveButton })
-            {
-                dca::compactRadio::configure(*button);
-                button->setClickingTogglesState(false);
-                button->setName(spec.name); setStripHelp(*button, spec.help);
-                button->getProperties().set("midiLearnId", spec.id);
-                content.addChildComponent(*button);
-            }
-            if (auto* parameter = processor.parameters.getParameter(spec.id))
-            {
-                chorusModeAttachment = std::make_unique<juce::ParameterAttachment>(*parameter, [this](float value)
-                {
-                    chorusIrButton.setToggleState(value < 0.5f, juce::dontSendNotification);
-                    chorusLiveButton.setToggleState(value >= 0.5f, juce::dontSendNotification);
-                });
-                chorusIrButton.onClick = [this] { chorusModeAttachment->setValueAsCompleteGesture(0.0f); };
-                chorusLiveButton.onClick = [this] { chorusModeAttachment->setValueAsCompleteGesture(1.0f); };
-                chorusModeAttachment->sendInitialUpdate();
-            }
-            continue;
-        }
+        if (i == expansefx::reverb::retiredFxModeIndex) continue;
         auto* dial = addDial(spec.id, spec.caption, spec.help);
         irDials[i] = dial;
         if (i != 20) // Header BLEND retains its existing geometry.
@@ -3761,7 +3733,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         }
         if (expansefx::reverb::isLiveIrTargetIndex(i))
         {
-            dial->help = juce::String(spec.help) + " Sequencer: LIVE mode only.";
+            dial->help = juce::String(spec.help) + " Sequencer modulation supported.";
             setPairedStripHelp(dial->slider, dial->label, spec.name, dial->help);
         }
         else
@@ -3802,6 +3774,52 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     hybridDial = addDial("hybridBalance", "HYBRID", "Balance algorithmic and convolution wet signals; 0% algorithmic, 100% convolution.");
     hybridDial->slider.getProperties().set("compactIrValue", true);
     hybridDial->slider.setTextValueSuffix("%");
+    freezeTimeDial = addDial(expansefx::reverb::freezeTimeId, "FRZ TIME",
+        "Maximum hold duration from capture; INF holds until released. SYNC selects musical lengths up to eight bars (or INF). Shared by all reverb modes.");
+    freezeTimeDial->slider.getProperties().set("compactIrValue", true);
+    freezeTimeDial->slider.textFromValueFunction = [this](double value)
+    {
+        if (value <= 0.0) return juce::String("INF");
+        if (freezeSyncButton.getToggleState()) return juce::String(expansefx::reverb::freezeNoteFor(static_cast<float>(value)).text);
+        return juce::String(value, 1) + " s";
+    };
+    freezeTimeDial->slider.valueFromTextFunction = [this](const juce::String& text)
+    {
+        const auto trimmed = text.trim();
+        if (trimmed.equalsIgnoreCase("INF")) return 0.0;
+        if (freezeSyncButton.getToggleState())
+            for (const auto& note : expansefx::reverb::freezeNotes)
+                if (trimmed.equalsIgnoreCase(note.text)) return static_cast<double>(note.position);
+        return trimmed.getDoubleValue();
+    };
+    freezeBufferDial = addDial(expansefx::reverb::freezeBufferId, "FRZ BUF",
+        "Length of the captured wet loop in milliseconds. Resize the loop during Freeze; SYNC does not affect this control.");
+    freezeBufferDial->slider.getProperties().set("compactIrValue", true);
+    freezeBufferDial->slider.setTextValueSuffix(" ms");
+    freezeSyncButton.setButtonText("SYNC");
+    freezeSyncButton.setName("Freeze Sync");
+    freezeSyncButton.setClickingTogglesState(true);
+    freezeSyncButton.setColour(juce::ToggleButton::textColourId, knobLabelColour);
+    freezeSyncButton.getProperties().set("activeColour", tempoSyncLedColour.toString());
+    freezeSyncButton.getProperties().set("sequencerLabelStyle", true);
+    freezeSyncButton.getProperties().set("smallSequencerLed", true);
+    freezeSyncButton.getProperties().set("midiLearnId", expansefx::reverb::freezeSyncId);
+    setStripHelp(freezeSyncButton, "Synchronise Freeze hold duration to host tempo and time signature (up to eight bars or INF); the capture buffer remains in milliseconds.");
+    freezeSyncButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    content.addChildComponent(freezeSyncButton);
+    freezeSyncAttachment = std::make_unique<juce::ParameterAttachment>(
+        *processor.parameters.getParameter(expansefx::reverb::freezeSyncId),
+        [this](float value)
+        {
+            freezeSyncButton.setToggleState(value >= 0.5f, juce::dontSendNotification);
+            freezeTimeDial->slider.updateText();
+        }, nullptr);
+    freezeSyncButton.onClick = [this]
+    {
+        freezeSyncAttachment->setValueAsCompleteGesture(freezeSyncButton.getToggleState() ? 1.0f : 0.0f);
+        freezeTimeDial->slider.updateText();
+    };
+    freezeSyncAttachment->sendInitialUpdate();
     mixDial = addDial(
         "mix", "MIX",
         "Blend dry and processed audio.");
@@ -3999,7 +4017,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         duckSourceAttachment->sendInitialUpdate();
     }
     freezeButton.setName("Freeze");
-    setStripHelp(freezeButton, "Hold the current stereo reverb tail. Momentary: hold and release. Toggle: click to hold or release.");
+    setStripHelp(freezeButton, "Hold the current stereo reverb tail. FRZ TIME sets hold duration; FRZ BUF sets loop length (FX panel). Momentary: hold and release. Toggle: click to hold or release.");
     freezeButton.getProperties().set("snowflakeIcon", true);
     freezeButton.getProperties().set("yellowActive", true);
     freezeButton.getProperties().set("midiLearnId", expansefx::reverb::freezeId);
@@ -4040,7 +4058,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     duckViewButton.onClick = [this]
     {
         duckView = duckViewButton.getToggleState();
-        if (duckView) designerView = false;
+        if (duckView) { designerView = false; fxView = false; }
         updatePresetBrowserVisibility();
     };
     content.addAndMakeVisible(duckViewButton);
@@ -4053,7 +4071,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     designerViewButton.onClick = [this]
     {
         designerView = designerViewButton.getToggleState();
-        if (designerView) duckView = false;
+        if (designerView) { duckView = false; fxView = false; }
         updatePresetBrowserVisibility();
     };
     content.addChildComponent(designerViewButton);
@@ -4232,7 +4250,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     clearIrBButton.onClick = [this] { if (irChooser == nullptr) processor.selectImpulseResponse(juce::File{}, true); };
     content.addChildComponent(clearIrBButton);
     exportIrButton.setName("Export WAV");
-    setStripHelp(exportIrButton, "Export the prepared edited IR as 32-bit float WAV; LIVE effects are not included.");
+    setStripHelp(exportIrButton, "Export the edited IR as 32-bit float WAV, including a static render of current FX settings.");
     exportIrButton.getProperties().set("saveIcon", true);
     exportIrButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     exportIrButton.setClickingTogglesState(false);
@@ -4250,16 +4268,31 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     }
     setStripHelp(irDecayButton, "Show measured edited IR energy decay before live Shape processing.");
     setStripHelp(irWaveformsButton, "Compare the overlaid original and edited IR waveforms.");
+    irFxButton.setName("Wet Effects");
+    setStripHelp(irFxButton, "Show or hide shared chorus and character controls for all reverb engines; effects remain active when hidden.");
+    irFxButton.getProperties().set("standardTextButton", true);
+    irFxButton.getProperties().set("yellowActive", true);
+    irFxButton.getProperties().set("activeColour", presetAccentColour.toString());
+    irFxButton.setClickingTogglesState(true);
+    irFxButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    irFxButton.onClick = [this]
+    {
+        fxView = irFxButton.getToggleState();
+        if (fxView) { duckView = false; designerView = false; }
+        updatePresetBrowserVisibility();
+    };
+    content.addChildComponent(irFxButton);
     const auto selectIrView = [this](int view)
     {
         irView = view;
         irDecayButton.setToggleState(view == 0, juce::dontSendNotification);
         irWaveformsButton.setToggleState(view == 1, juce::dontSendNotification);
-        repaint();
+        updatePresetBrowserVisibility();
     };
     irDecayButton.onClick = [selectIrView] { selectIrView(0); };
     irWaveformsButton.onClick = [selectIrView] { selectIrView(1); };
-    selectIrView(irView);
+    // Initial visibility is set after the editor has finished construction.
+    irDecayButton.setToggleState(true, juce::dontSendNotification);
     for (auto* label : { &irFileLabelA, &irFileLabelB })
     {
         label->setJustificationType(juce::Justification::centredLeft);
@@ -4613,7 +4646,7 @@ void ExpanseAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& event,
 {
     // The blank graph is painted by the editor; child controls retain their own wheel handling.
     if ((event.eventComponent != this && event.eventComponent != &content)
-        || presetBrowserOpen || duckView || designerView)
+        || presetBrowserOpen || duckView || designerView || fxView)
         return;
     const bool hybrid = processor.getEngineSelection() == 2;
     const bool convolutionPage = processor.isConvolutionSelected() && !(hybrid && hybridAlgorithmicPage);
@@ -4892,6 +4925,7 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     // The graph, ducking controls and Designer controls share the left panel.
     // Leave Designer view when its algorithmic branch is no longer selected.
     if (!designerAvailable) designerView = false;
+    irFxButton.setToggleState(fxView, juce::dontSendNotification);
     duckViewButton.setToggleState(duckView, juce::dontSendNotification);
     designerViewButton.setToggleState(designerView, juce::dontSendNotification);
     algorithmicEngineButton.setToggleState(algorithmicPage, juce::dontSendNotification);
@@ -4925,9 +4959,12 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
             && (!designerDial || (designerAvailable && designerView));
         const auto irPosition = std::find(irDials.begin(), irDials.end(), dial.get());
         const bool irDial = irPosition != irDials.end();
+        const bool fxDial = dial.get() == freezeTimeDial || dial.get() == freezeBufferDial
+            || (irDial && expansefx::reverb::isLiveIrTargetIndex(
+                static_cast<std::size_t>(irPosition - irDials.begin())));
         const bool duckDial = std::find(duckDials.begin(), duckDials.end(), dial.get()) != duckDials.end();
         const bool show = visible && (!duckDial || duckView) && (!algorithmicDial || algorithmicPage)
-            && (!irDial || irPage) && contextualVisible;
+            && (!irDial || fxDial || irPage) && (!fxDial || (fxView && !duckView && !designerView)) && contextualVisible;
         dial->slider.setVisible(show);
         dial->label.setVisible(show);
         if (dial.get() == hybridDial)
@@ -5011,8 +5048,10 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     clearIrButton.setVisible(irPage);
     clearIrBButton.setVisible(irPage);
     exportIrButton.setVisible(irPage);
-    irDecayButton.setVisible(!presetBrowserOpen && irPage && !duckView);
-    irWaveformsButton.setVisible(!presetBrowserOpen && irPage && !duckView);
+    irDecayButton.setVisible(!presetBrowserOpen && irPage && !duckView && !fxView);
+    irWaveformsButton.setVisible(!presetBrowserOpen && irPage && !duckView && !fxView);
+    irFxButton.setVisible(!presetBrowserOpen);
+    freezeSyncButton.setVisible(!presetBrowserOpen && fxView && !duckView && !designerView);
     freezeButton.setVisible(true);
     freezeModeButton.setVisible(true);
     duckViewButton.setVisible(!presetBrowserOpen);
@@ -5024,8 +5063,6 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     for (auto* component : std::array<juce::Component*, 4>{ &wetShapeBox, &wetShapeLabel, &wetShapeTimeValue, &wetShapeReleaseValue })
         component->setVisible(!presetBrowserOpen);
     irReverseButton.setVisible(!presetBrowserOpen && irPage);
-    for (auto* component : std::array<juce::Component*, 3>{ &chorusModeLabel, &chorusIrButton, &chorusLiveButton })
-        component->setVisible(!presetBrowserOpen && irPage);
     irFileLabelA.setVisible(irPage);
     irFileLabelB.setVisible(irPage);
     irStatusLabel.setVisible(!presetBrowserOpen && convolutionSelected && !algorithmicPage);
@@ -5186,7 +5223,7 @@ void ExpanseAudioProcessorEditor::randomiseEffectParameters()
             const float value = edit.minimum + random.nextFloat() * (edit.maximum - edit.minimum);
             setParameterActualValue(parameter, edit.index == 16 ? std::round(value) : value);
         }
-        information.setText("RANDOMISE | IR controls randomised; WAVs, BLEND, FX MODE, REVERSE and shared controls unchanged.",
+        information.setText("RANDOMISE | IR controls randomised; WAVs, BLEND, REVERSE and shared controls unchanged.",
                             juce::dontSendNotification);
         return;
     }
@@ -6214,6 +6251,10 @@ void ExpanseAudioProcessorEditor::paint(juce::Graphics& g)
                 g.drawText(headings[i], 21 + 82 * static_cast<int>(i), 68, 80, 13,
                            juce::Justification::centred, false);
         }
+        else if (fxView)
+        {
+            // FX controls occupy the existing graph panel.
+        }
         else
         {
         // Measured response of an independent selected reverb engine at the base settings.
@@ -6506,71 +6547,55 @@ void ExpanseAudioProcessorEditor::resized()
     {
         placeCompactDial(dial, irLeft + col * irPitch + irPitch / 2, row, irPitch);
     };
-    constexpr std::array<std::size_t, 18> irOrder {{
-        18, 1, 10, 11, 15, 3, 17, 6, 9,
-        0, 2, 19, 12, 13, 4, 16, 7, 8 }};
-    static_assert(irOrder.size() + 3 == expansefx::reverb::irShapeParameters.size());
+    // Eight columns, matching Algorithmic, plus the shared SHAPE column.
+    constexpr std::array<std::size_t, 16> irOrder {{
+        18, 1, 0, expansefx::reverb::irPreDelayIndex, 3, expansefx::reverb::irDensityIndex, 6, 9,
+        19, 2, 4, expansefx::reverb::irEarlyLateIndex, 13, expansefx::reverb::irDiffusionIndex, 7, 8 }};
+    static_assert(irOrder.size() + expansefx::reverb::liveIrTargetIndices.size() + 3
+                  == expansefx::reverb::irShapeParameters.size());
     for (std::size_t i = 0; i < irOrder.size(); ++i)
-        placeCompactIrDial(irDials[irOrder[i]], static_cast<int>(i % 9) + 1,
-                           static_cast<int>(i / 9));
+        placeCompactIrDial(irDials[irOrder[i]], 1 + static_cast<int>(i % 8),
+                           static_cast<int>(i / 8));
+    // Four columns in the existing 250 px FX panel. Preserve DUCK row
+    // heights and dial dimensions; only horizontal FX spacing changes.
+    constexpr int leftControlCentre = 61, leftControlPitch = 82;
+    constexpr int fxCentre = 50, fxPitch = 62;
+    constexpr std::array<std::size_t, 6> fxOrder {{ 10, 11, 17, 15, 12, 16 }};
+    for (std::size_t i = 0; i < fxOrder.size(); ++i)
+        placeCompactDial(irDials[fxOrder[i]], fxCentre + fxPitch * static_cast<int>(i % 3),
+                         static_cast<int>(i / 3), fxPitch);
+    placeCompactDial(freezeBufferDial, fxCentre + 3 * fxPitch, 0, fxPitch);
+    placeCompactDial(freezeTimeDial, fxCentre + 3 * fxPitch, 1, fxPitch);
+    freezeSyncButton.setBounds(fxCentre + 3 * fxPitch - 30, 201, 60, 24);
     placeCompactIrDial(hybridDial, 0, 0);
-    // Centre the standard vertical FX MODE group below the reserved
-    // HYBRID slot in both IR views, preserving the radio renderer's alignment.
-    constexpr int fxCentre = irLeft + irPitch / 2;
-    constexpr int fxX = fxCentre - irPitch / 2;
-    constexpr int fxY = 139;
-    chorusModeLabel.setBounds(fxX + dca::compactRadio::headingInset, fxY, 50,
-                              dca::compactRadio::headingHeight);
-    chorusIrButton.setBounds(fxX, fxY + dca::compactRadio::firstRowOffset, 54,
-                             dca::compactRadio::rowHeight);
-    chorusLiveButton.setBounds(fxX, fxY + dca::compactRadio::firstRowOffset
-                              + dca::compactRadio::rowPitch, 54,
-                              dca::compactRadio::rowHeight);
-    // SHAPE has the same right-hand position on both pages. On Algorithmic
-    // place the two dials in the final grid column; on IR retain the compact
-    // footer controls and move REVERSE/status to the left. Independent value
-    // labels stay editable and never overlap a rotary or heading.
+    // Identical SHAPE knob, label and value geometry on both engine pages.
     constexpr int footerY = 205;
     wetShapeLabel.setBounds(690, footerY, 48, 24);
     wetShapeBox.setBounds(740, footerY + 2, 90, 20);
-    const int selectedEngine = processor.getEngineSelection();
-    const bool algorithmicPage = selectedEngine == 0 || (selectedEngine == 2 && hybridAlgorithmicPage);
-    const int shapeHeadingWidth = juce::jmax(64, juce::jmax(wetShapeTimeDial->label.requiredHeadingWidth(), wetShapeReleaseDial->label.requiredHeadingWidth()));
-    const auto placeShapeDial = [&](Dial* dial, juce::Label& value, int x, int row)
+    const auto placeShapeDial = [&](Dial* dial, juce::Label& value, int row)
     {
-        dial->label.headingRightAligned = !algorithmicPage;
-        value.setJustificationType(algorithmicPage ? juce::Justification::centred : juce::Justification::centredRight);
-        value.setBorderSize(juce::BorderSize<int>(0, 0, 0, algorithmicPage ? 0 : 2));
-        if (algorithmicPage)
-        {
-            const int cx = irLeft + 9 * irPitch + irPitch / 2;
-            const int y = row == 0 ? 67 : 138;
-            const int width = juce::jmax(irPitch, dial->label.requiredHeadingWidth());
-            dial->label.setBounds(cx - width / 2, y, width, 13);
-            dial->slider.setBounds(cx - 27, y + 13, 54, 30);
-            value.setBounds(cx - 27, y + 43, 54, 18);
-        }
-        else
-        {
-            dial->label.setBounds(x, 200, shapeHeadingWidth, 14);
-            value.setBounds(x, 214, shapeHeadingWidth, 16);
-            dial->slider.setBounds(x + shapeHeadingWidth + 4, 200, 30, 30);
-        }
+        dial->label.headingRightAligned = false;
+        value.setJustificationType(juce::Justification::centred);
+        value.setBorderSize(juce::BorderSize<int>(0));
+        const int cx = irLeft + 9 * irPitch + irPitch / 2;
+        const int y = row == 0 ? 67 : 138;
+        const int width = juce::jmax(irPitch, dial->label.requiredHeadingWidth());
+        dial->label.setBounds(cx - width / 2, y, width, 13);
+        dial->slider.setBounds(cx - 27, y + 13, 54, 30);
+        value.setBounds(cx - 27, y + 43, 54, 18);
         dial->label.repaint();
     };
-    // Align the two IR footer dials as a group immediately left of SHAPE.
-    // Keep their measured headings and the existing 4 px inter-dial gap.
-    const int shapeDialWidth = shapeHeadingWidth + 34;
-    const int shapeReleaseX = wetShapeLabel.getX() - 6 - shapeDialWidth;
-    const int shapeTimeX = shapeReleaseX - 4 - shapeDialWidth;
-    placeShapeDial(wetShapeTimeDial, wetShapeTimeValue, shapeTimeX, 0);
-    placeShapeDial(wetShapeReleaseDial, wetShapeReleaseValue, shapeReleaseX, 1);
-    // Main right inset panel: x=274, bottom=232. Equal 6 px margins.
-    duckViewButton.setBounds(280, 200, 36, 26);
-    designerViewButton.setBounds(duckViewButton.getRight() + 4, 200, 36, 26);
-    irReverseButton.setBounds(duckViewButton.getRight() + 4, footerY, 72, 24);
-    const int statusX = irReverseButton.getRight() + 2;
-    irStatusLabel.setBounds(statusX, footerY + 5, shapeTimeX - 4 - statusX, 14);
+    placeShapeDial(wetShapeTimeDial, wetShapeTimeValue, 0);
+    placeShapeDial(wetShapeReleaseDial, wetShapeReleaseValue, 1);
+    // Main right inset panel: x=274, bottom=232. Centre REVERSE/status
+    // as one footer group, leaving DUCK and SHAPE in their original positions.
+    duckViewButton.setBounds(280, 200, 30, 26);
+    irFxButton.setBounds(duckViewButton.getRight() + 4, 200, 26, 26);
+    designerViewButton.setBounds(irFxButton.getRight() + 4, 200, 36, 26);
+    constexpr int reverseWidth = 72, statusWidth = 154, statusGap = 2;
+    constexpr int reverseX = irPanelCentre - (reverseWidth + statusGap + statusWidth) / 2;
+    irReverseButton.setBounds(reverseX, footerY, reverseWidth, 24);
+    irStatusLabel.setBounds(irReverseButton.getRight() + statusGap, footerY + 5, statusWidth, 14);
     // Three columns: SOURCE | AMOUNT/THRESH | ATTACK/RELEASE.
     // Use the existing compact radio metrics and retain the meter geometry.
     constexpr int duckSourceX = 37, duckSourceY = 68;
@@ -6581,7 +6606,8 @@ void ExpanseAudioProcessorEditor::resized()
     duckExternalButton.setBounds(duckSourceX, duckSourceY + dca::compactRadio::firstRowOffset
                                  + dca::compactRadio::rowPitch, 60, dca::compactRadio::rowHeight);
     for (std::size_t i = 0; i < duckDials.size(); ++i)
-        placeCompactDial(duckDials[i], 143 + 82 * static_cast<int>(i / 2), static_cast<int>(i % 2), 82);
+        placeCompactDial(duckDials[i], leftControlCentre + leftControlPitch * (1 + static_cast<int>(i / 2)),
+                         static_cast<int>(i % 2), leftControlPitch);
     // Align the text with the existing meter edges (x=30 to x=256).
     duckMeterLabel.setBounds(30, 199, 150, 16);
     duckMeterValue.setBounds(180, 199, 76, 16);
@@ -6652,10 +6678,10 @@ void ExpanseAudioProcessorEditor::resized()
     const juce::Font viewFont(juce::FontOptions(dca::compactRadio::optionFontSize, juce::Font::bold));
     const int decayWidth = 21 + static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(viewFont, "DECAY")));
     const int waveWidth = 21 + static_cast<int>(std::ceil(juce::GlyphArrangement::getStringWidth(viewFont, "WAVEFORMS")));
-    constexpr int viewGap = 12;
-    const int viewLeft = 143 - (decayWidth + viewGap + waveWidth) / 2;
+    constexpr int viewGap = 6;
+    const int viewLeft = 143 - (decayWidth + waveWidth + viewGap) / 2;
     irDecayButton.setBounds(viewLeft, 66, decayWidth, 19);
-    irWaveformsButton.setBounds(viewLeft + decayWidth + viewGap, 66, waveWidth, 19);
+    irWaveformsButton.setBounds(irDecayButton.getRight() + viewGap, 66, waveWidth, 19);
     currentPresetLabel.setBounds(628, 13, 80, 26);
     previousPresetButton.setBounds(708, 13, 21, 26);
     nextPresetButton.setBounds(729, 13, 21, 26);
@@ -6787,8 +6813,18 @@ void ExpanseAudioProcessorEditor::timerCallback()
         lastResponseRate = 0;
         updatePresetBrowserVisibility();
     }
-    processor.setImpulsePreviewVisible(isShowing() && convolutionSelected && !presetBrowserOpen && !duckView
-        && !(selectedEngine == 2 && hybridAlgorithmicPage));
+    const bool irGraphVisible = isShowing() && convolutionSelected && !presetBrowserOpen && !duckView
+        && !(selectedEngine == 2 && hybridAlgorithmicPage) && !fxView;
+    processor.setImpulsePreviewVisible(irGraphVisible);
+    const auto repaintIrGraph = [this]()
+    {
+        const float scale = juce::jmin(static_cast<float>(getWidth()) / designWidth,
+                                        static_cast<float>(getHeight()) / activeDesignHeight());
+        const float x = 0.5f * (getWidth() - designWidth * scale);
+        const float y = 0.5f * (getHeight() - activeDesignHeight() * scale);
+        repaint(juce::Rectangle<float>(18.0f, 62.0f, 250.0f, 170.0f)
+            .transformedBy(juce::AffineTransform::scale(scale).translated(x, y)).getSmallestIntegerContainer());
+    };
     if (isShowing() && convolutionSelected)
     {
         const auto next = processor.getImpulseStatus();
@@ -6823,13 +6859,12 @@ void ExpanseAudioProcessorEditor::timerCallback()
                 : next.message.startsWith("Preparing") ? "Preparing..."
                 : next.name.isEmpty() && next.nameB.isEmpty() ? "No WAV loaded"
                 : next.message.startsWith("Waiting") ? "Waiting for audio" : "IR error (hover)", juce::dontSendNotification);
-            repaint();
+            if (irGraphVisible && irView != 0) repaintIrGraph();
         }
     }
     // Recalculate the display only, from cached IR energy. The exported IR,
     // original/edited waveforms and audio kernel remain unchanged.
-    if (!presetBrowserOpen && !duckView && isShowing() && convolutionSelected
-        && !(selectedEngine == 2 && hybridAlgorithmicPage) && irView == 0)
+    if (irGraphVisible && irView == 0)
     {
         auto shape = processor.getWetShapeSettings();
         if (shape.mode == expansefx::reverb::ShapeMode::natural)
@@ -6842,10 +6877,10 @@ void ExpanseAudioProcessorEditor::timerCallback()
                 ? irStatus.decayEnergy->shapedResponse(irStatus.response, shape) : irStatus.response;
             lastIrResponseShape = shape;
             irDecayDirty = false;
-            repaint();
+            repaintIrGraph();
         }
     }
-    const bool algorithmicGraphVisible = !presetBrowserOpen && !duckView && !designerView && isShowing()
+    const bool algorithmicGraphVisible = !presetBrowserOpen && !duckView && !designerView && !fxView && isShowing()
         && (!convolutionSelected || (selectedEngine == 2 && hybridAlgorithmicPage));
     if (!algorithmicGraphVisible && algorithmicGraphWasVisible)
     {

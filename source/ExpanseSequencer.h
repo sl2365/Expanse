@@ -52,7 +52,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 48> targets
+inline constexpr std::array<TargetInfo, 50> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -86,12 +86,12 @@ inline constexpr std::array<TargetInfo, 48> targets
     { "duckThreshold", "Ducking Threshold" },
     { "duckAttack", "Ducking Attack" },
     { "duckRelease", "Ducking Release" },
-    { "irChorus", "IR Chorus (Live)" },
-    { "irModRate", "IR Modulation Rate (Live)" },
-    { "irModDepth", "IR Modulation Depth (Live)" },
-    { "irDrive", "IR Drive (Live)" },
-    { "irBits", "IR Bits (Live)" },
-    { "irLoFi", "IR Lo-Fi (Live)" },
+    { "irChorus", "FX Chorus" },
+    { "irModRate", "FX Modulation Rate" },
+    { "irModDepth", "FX Modulation Depth" },
+    { "irDrive", "FX Drive" },
+    { "irBits", "FX Bits" },
+    { "irLoFi", "FX Lo-Fi" },
     { "granularGrainSize", "Granular Grain Size" },
     { "granularScatter", "Granular Scatter" },
     { "springTension", "Spring Tension" },
@@ -101,7 +101,9 @@ inline constexpr std::array<TargetInfo, 48> targets
     { "designerReflectionShape", "Designer Reflection Shape" },
     { "designerReflectionWidth", "Designer Reflection Width" },
     { "designerFeedbackColour", "Designer Feedback Colour" },
-    { "designerFeedbackDispersion", "Designer Feedback Dispersion" }
+    { "designerFeedbackDispersion", "Designer Feedback Dispersion" },
+    { "wetFreezeTime", "Freeze Time" },
+    { "wetFreezeBuffer", "Freeze Buffer" }
 }};
 
 // Block-local assignment snapshot. Negative means unassigned; zero is a
@@ -130,6 +132,8 @@ inline constexpr int shapeReleaseTargetChoice = 28;
 inline constexpr int duckFirstTargetChoice = 29;
 inline constexpr int irLiveFirstTargetChoice = 33;
 inline constexpr int typeSpecificFirstTargetChoice = 39;
+inline constexpr int freezeTimeTargetChoice = 49;
+inline constexpr int freezeBufferTargetChoice = 50;
 inline constexpr int algorithmicTargetChoice(std::size_t index) noexcept
 {
     return index < 16 ? roomFirstTargetChoice + static_cast<int>(index)
