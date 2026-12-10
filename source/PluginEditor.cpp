@@ -17,7 +17,6 @@ const juce::Colour controlAccentColour(0xff65cbb9);
 const juce::Colour knobIndicatorColour(0xffd2b84f);
 const juce::Colour tempoSyncLedColour(0xff55c96b);
 const juce::Colour freezeActiveColour(0xff69bfff);
-const juce::Colour linkLedColour(0xffffad42);
 const juce::Colour bipolarLedColour(0xffd96b72);
 const juce::Colour unipolarNegativeLedColour(0xff8f68cf);
 const juce::Colour powerLedColour(0xff82d16a);
@@ -524,10 +523,11 @@ public:
     public:
         StepGrid(ExpanseAudioProcessor& audioProcessor,
                  LookAndFeel& sharedLookAndFeelToUse,
-                 LookAndFeel& compactLookAndFeelToUse)
+                 LookAndFeel& compactLookAndFeelToUse,
+                 std::function<void(const juce::String&)> helpCallback)
             : processor(audioProcessor),
               sharedPopupLookAndFeel(sharedLookAndFeelToUse),
-              compactPopupLookAndFeel(compactLookAndFeelToUse)
+              compactPopupLookAndFeel(compactLookAndFeelToUse), stepHelp(std::move(helpCallback))
         {
             for (int step = 0; step < expansefx::sequencer::stepCount; ++step)
             {
@@ -546,8 +546,8 @@ public:
                 "sequencerAttack");
             release = processor.parameters.getRawParameterValue(
                 "sequencerRelease");
-            setMouseCursor(juce::MouseCursor::CrosshairCursor);
-            setStripHelp(*this, "Click or drag vertically to set the sequencer steps");
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+            setStripHelp(*this, "Click or drag vertically to set the sequencer steps; scroll to adjust");
         }
 
         void setAccent(juce::Colour colour)
@@ -819,6 +819,34 @@ public:
             editingGateRow = false;
         }
 
+        void mouseEnter(const juce::MouseEvent& event) override
+        {
+            updateStepHelp(event.position);
+        }
+
+        void mouseMove(const juce::MouseEvent& event) override
+        {
+            updateStepHelp(event.position);
+        }
+
+        void mouseWheelMove(const juce::MouseEvent& event,
+                            const juce::MouseWheelDetails& wheel) override
+        {
+            const auto graph = graphBounds();
+            if (! graph.contains(event.position) || wheel.deltaY == 0.0f)
+                return;
+            const int step = stepAt(event.position, graph);
+            auto* parameter = steps[static_cast<std::size_t>(step)];
+            if (parameter == nullptr) return;
+            const float minimum = polarityMode == 1 ? 0.0f : 0.5f;
+            const float delta = (wheel.deltaY > 0.0f ? 1.0f : -1.0f)
+                * (event.mods.isShiftDown() ? 0.005f : 0.025f);
+            const float value = parameter->convertFrom0to1(parameter->getValue());
+            setParameterActualValue(parameter, juce::jlimit(minimum, 1.0f, value + delta));
+            updateStepHelp(event.position);
+            repaint();
+        }
+
         void nudge(int direction)
         {
             processor.nudgeSequencerPattern(false, direction);
@@ -834,6 +862,32 @@ public:
         std::function<void()> onSaveRequested;
 
     private:
+        static int stepAt(juce::Point<float> position, juce::Rectangle<float> graph)
+        {
+            return juce::jlimit(0, expansefx::sequencer::stepCount - 1,
+                static_cast<int>(std::floor((position.x - graph.getX()) / graph.getWidth()
+                    * expansefx::sequencer::stepCount)));
+        }
+
+        void updateStepHelp(juce::Point<float> position)
+        {
+            const auto graph = graphBounds();
+            juce::String description("Click or drag vertically to set the sequencer steps; scroll to adjust");
+            if (graph.contains(position))
+            {
+                const int step = stepAt(position, graph);
+                if (auto* parameter = steps[static_cast<std::size_t>(step)])
+                {
+                    const float canonical = parameter->convertFrom0to1(parameter->getValue());
+                    const float value = polarityMode == 1 ? (2.0f * canonical - 1.0f)
+                        : juce::jmax(0.0f, 2.0f * canonical - 1.0f) * (polarityMode == 2 ? -1.0f : 1.0f);
+                    description += " | Step " + juce::String(step + 1) + ": " + juce::String(value * 100.0f, 1) + "%";
+                }
+            }
+            setStripHelp(*this, description);
+            if (stepHelp != nullptr) stepHelp(parameterHelp("Steps", description));
+        }
+
         juce::Rectangle<float> graphBounds() const
         {
             const auto gate = gateBounds();
@@ -899,6 +953,7 @@ public:
             setParameterActualValue(steps[static_cast<size_t>(step)],
                                     canonical);
             lastEditedCell = step;
+            updateStepHelp(position);
             repaint();
         }
 
@@ -1072,6 +1127,7 @@ public:
         ExpanseAudioProcessor& processor;
         LookAndFeel& sharedPopupLookAndFeel;
         LookAndFeel& compactPopupLookAndFeel;
+        std::function<void(const juce::String&)> stepHelp;
         std::array<juce::RangedAudioParameter*,
                    expansefx::sequencer::stepCount> steps {};
         std::array<juce::RangedAudioParameter*,
@@ -1639,7 +1695,7 @@ public:
         : processor(audioProcessor),
           paintSurround(std::move(surroundPainter)),
           showHelp(std::move(helpCallback)),
-          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel),
+          grid(audioProcessor, sharedLookAndFeel, patternMenuLookAndFeel, showHelp),
           targets(audioProcessor, showHelp, std::move(themeAccentProvider))
     {
         setLookAndFeel(&sharedLookAndFeel);
@@ -1713,9 +1769,9 @@ public:
             button->getProperties().set("sequencerLabelStyle", true);
         }
         hostSync.getProperties().set("activeColour",
-                                     tempoSyncLedColour.toString());
+                                     juce::Colour(0xffffad42).toString());
         enabledButton.getProperties().set("activeColour",
-                                          linkLedColour.toString());
+                                          powerLedColour.toString());
         bipolarButton.setClickingTogglesState(false);
         bipolarButton.setToggleState(true, juce::dontSendNotification);
         bipolarButton.getProperties().set("fixedLedCentreX", 9.0f);
@@ -1779,7 +1835,7 @@ public:
         setStripHelp(startSlider, "Set the first step in the playback range");
         setStripHelp(rangeLinkButton, "Link Start and End so the range moves without changing length");
         setStripHelp(endSlider, "Set the last step in the playback range");
-        setStripHelp(directionBox, "Choose the sequencer playback direction");
+        setStripHelp(directionBox, "Choose the sequencer playback direction; Once plays the range once per MIDI note-on.");
         setStripHelp(colourSlider, "Choose the hue used by the steps and assigned target labels");
         setStripHelp(saturationSlider, "Adjust the saturation of the sequencer colour");
         setStripHelp(luminanceSlider, "Adjust only the luminance of the sequencer steps");
@@ -1871,8 +1927,12 @@ public:
         displayedWaveform = processor.getSelectedWaveform();
         waveformBox.setSelectedItemIndex(displayedWaveform, juce::dontSendNotification);
 
-        directionBox.addItemList(
-            { "Loop", "Bounce", "Reverse", "Played", "Random" }, 1);
+        directionBox.addItem("Bounce", 2);
+        directionBox.addItem("Loop", 1);
+        directionBox.addItem("Once", 6);
+        directionBox.addItem("Played", 4);
+        directionBox.addItem("Random", 5);
+        directionBox.addItem("Reverse", 3);
         const std::array<juce::ComboBox*, 3> sequenceBoxes { &waveformBox, &userSequenceBox, &directionBox };
         for (auto* box : sequenceBoxes)
         {
@@ -1886,9 +1946,8 @@ public:
             box->setScrollWheelEnabled(true);
             box->getProperties().set("compactClosedCombo", true);
         }
-        directionAttachment = std::make_unique<
-            juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
-                processor.parameters, "sequencerDirection", directionBox);
+        directionAttachment = std::make_unique<dca::SortedChoiceAttachment>(
+            *processor.parameters.getParameter("sequencerDirection"), directionBox);
         hostSyncAttachment = std::make_unique<
             juce::AudioProcessorValueTreeState::ButtonAttachment>(
                 processor.parameters, "sequencerHostSync", hostSync);
@@ -1973,8 +2032,10 @@ public:
         configureKnob(longGateSlider, 0.65, 0.95, 0.01);
         shortGateSlider.setDoubleClickReturnValue(true, 0.50);
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
-        configureVerticalSlider(peakSlider, -1.0, 1.0, 0.001);
-        configureVerticalSlider(moveSlider, -1.0, 1.0, 0.001);
+        configureKnob(peakSlider, -1.0, 1.0, 0.001);
+        configureKnob(moveSlider, -1.0, 1.0, 0.001);
+        peakSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 14);
+        moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 48, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
         peakSlider.setCentreDetent(0.0, 0.03);
@@ -2080,11 +2141,15 @@ public:
         };
         peakSlider.textFromValueFunction = moveSlider.textFromValueFunction
             = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
+        peakSlider.valueFromTextFunction = moveSlider.valueFromTextFunction
+            = [](const juce::String& text) { return juce::jlimit(-1.0, 1.0, 0.01 * static_cast<double>(text.getFloatValue())); };
         shortGateSlider.textFromValueFunction
             = longGateSlider.textFromValueFunction
             = [](double value) { return juce::String(value * 100.0, 0) + "%"; };
         attackSlider.updateText();
         releaseSlider.updateText();
+        peakSlider.updateText();
+        moveSlider.updateText();
 
         grid.onSaveRequested = [this] { saveUserSequence(); };
         userSequenceBox.setTextWhenNothingSelected("USER");
@@ -2284,8 +2349,8 @@ public:
         moveLabel.setBounds(149, 156, 64, 13);
         attackSlider.setBounds(24, 131, 52, 49);
         releaseSlider.setBounds(90, 131, 52, 49);
-        peakSlider.setBounds(167, 102, 28, 58);
-        moveSlider.setBounds(167, 170, 28, 62);
+        peakSlider.setBounds(159, 102, 44, 40);
+        moveSlider.setBounds(159, 170, 44, 40);
         for (auto* label : { &startLabel, &endLabel, &attackLabel, &releaseLabel,
                              &peakLabel, &moveLabel, &shortGateLabel, &longGateLabel })
         {
@@ -2669,8 +2734,7 @@ private:
         rangeLinkAttachment;
     std::unique_ptr<juce::ParameterAttachment> bipolarModeAttachment,
         negativeModeAttachment, gateModeAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        directionAttachment;
+    std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment;
     std::unique_ptr<SliderAttachment> rateAttachment, startAttachment,
         endAttachment, attackAttachment, releaseAttachment, peakAttachment,
         moveAttachment, colourAttachment, saturationAttachment,
@@ -2891,7 +2955,8 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawRotarySlider(
     const bool enabled = slider.isEnabled();
     const auto trackColour = enabled ? expanseTheme::ink(*this, knobTrackColour) : expanseTheme::ink(*this, juce::Colour(0xff25292e));
     const auto bodyColour = enabled ? expanseTheme::ink(*this, knobBodyColour) : expanseTheme::ink(*this, juce::Colour(0xff202328));
-    auto indicatorColour = enabled ? (static_cast<bool>(slider.getProperties().getWithDefault("themeHsl",false))
+    auto indicatorColour = enabled ? ((static_cast<bool>(slider.getProperties().getWithDefault("themeHsl",false))
+            || static_cast<bool>(slider.getProperties().getWithDefault("fixedRotaryColour", false)))
             ? slider.findColour(juce::Slider::rotarySliderFillColourId)
             : expanseTheme::ink(*this, slider.findColour(juce::Slider::rotarySliderFillColourId)))
                                    : expanseTheme::ink(*this, juce::Colour(0xff555b63));
@@ -2901,10 +2966,15 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawRotarySlider(
 
     float fillStartAngle = startAngle;
     float fillEndAngle = angle;
-    if (static_cast<bool>(slider.getProperties().getWithDefault("hasCentreDetent", false)))
+    if (static_cast<bool>(slider.getProperties().getWithDefault("reverseRotaryFill", false)))
+    {
+        fillStartAngle = angle;
+        fillEndAngle = endAngle;
+    }
+    else if (slider.getProperties().contains("rotaryFillCentre") || static_cast<bool>(slider.getProperties().getWithDefault("hasCentreDetent", false)))
     {
         const double centreDetent = static_cast<double>(slider.getProperties()
-            .getWithDefault("centreDetentValue", 0.0));
+            .getWithDefault("rotaryFillCentre", slider.getProperties().getWithDefault("centreDetentValue", 0.0)));
         const auto normalisedCentre = static_cast<float>(slider.getNormalisableRange()
             .convertTo0to1(centreDetent));
         const float centreAngle = startAngle + normalisedCentre * (endAngle - startAngle);
@@ -3150,7 +3220,9 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
         {
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
             g.drawFittedText(button.getButtonText(),
-                                 button.getLocalBounds().reduced(5, 2),
+                                 (static_cast<bool>(button.getProperties().getWithDefault("hasSequencerPower", false))
+                                 ? button.getLocalBounds().withTrimmedLeft(16)
+                                 : button.getLocalBounds()).reduced(5, 2),
                                  juce::Justification::centred, 1);
         }
         else if (rangeLinkIcon)
@@ -3307,9 +3379,11 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
     }
 
     const bool centredLed = ledOnly || statusLedOnly;
-    const float diameter = centredLed
-                         ? juce::jmin(bounds.getWidth(), bounds.getHeight()) - 6.0f
-                         : dca::compactRadio::labelLedDiameter(button);
+    const float diameter = statusLedOnly
+                         ? dca::compactRadio::smallSequencerDiameter
+                         : ledOnly
+                           ? juce::jmin(bounds.getWidth(), bounds.getHeight()) - 6.0f
+                           : dca::compactRadio::labelLedDiameter(button);
     const juce::Font toggleFont(sequencerLabelStyle
         ? juce::FontOptions(10.5f, juce::Font::bold)
         : juce::FontOptions(11.0f));
@@ -3482,7 +3556,9 @@ public:
             auto b = getLocalArea(&component, local).toFloat();
             if (b.isEmpty()) return;
             for (auto& t : next)
-                if (t.id == id)
+                // The header SEQ LED and panel ON LED share one parameter,
+                // but must have separate hit areas and outlines.
+                if (t.id == id && id != "sequencerEnabled")
                 { t.bounds = t.bounds.getUnion(b); t.circle = false; return; }
             next.push_back({ id, b, circle, editor.processor.getMidiLearnCC(id), editor.processor.getArmedMidiLearn() == id });
         };
@@ -3684,6 +3760,13 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
                                                      juce::Font::bold)));
     content.addAndMakeVisible(versionLabel);
 
+    const auto signedBalanceText = [](double value)
+    {
+        const double signedValue = expansefx::reverb::signedBalance(static_cast<float>(value));
+        return juce::String(signedValue > 0.0 ? "+" : "") + juce::String(signedValue, 1) + "%";
+    };
+    const auto signedBalanceFromText = [](const juce::String& text)
+    { return static_cast<double>(expansefx::reverb::storedBalance(text.getFloatValue())); };
     static_assert(expansefx::reverb::parameters.size() == 26);
     for (std::size_t i = 0; i < expansefx::reverb::parameters.size(); ++i)
     {
@@ -3702,6 +3785,14 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         {
             return cutControl && text.trim().equalsIgnoreCase("Off") ? static_cast<double>(off) : text.getDoubleValue();
         };
+        if (i == 6 || i == 12 || i == 13) dial->slider.getProperties().set("rotaryFillCentre", 100.0);
+        if (i == 8) dial->slider.getProperties().set("reverseRotaryFill", true);
+        if (i == 7)
+        {
+            dial->slider.getProperties().set("rotaryFillCentre", 50.0);
+            dial->slider.textFromValueFunction = signedBalanceText;
+            dial->slider.valueFromTextFunction = signedBalanceFromText;
+        }
         dial->slider.updateText();
     }
     for (std::size_t i = 0; i < expansefx::reverb::irShapeParameters.size(); ++i)
@@ -3752,6 +3843,15 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
             return juce::String(value, decimals) + (unit == "%" ? "" : " ") + unit;
         };
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        if (i == 6) dial->slider.getProperties().set("reverseRotaryFill", true);
+        if (i == 3 || i == 8 || i == 9 || i == 19) dial->slider.getProperties().set("rotaryFillCentre", 0.0);
+        if (i == 4 || i == 13) dial->slider.getProperties().set("rotaryFillCentre", 100.0);
+        if (i == 20 || i == expansefx::reverb::irEarlyLateIndex)
+        {
+            dial->slider.getProperties().set("rotaryFillCentre", 50.0);
+            dial->slider.textFromValueFunction = signedBalanceText;
+            dial->slider.valueFromTextFunction = signedBalanceFromText;
+        }
         dial->slider.updateText();
     }
     // The header BLEND dial uses the same compact geometry as THEME.
@@ -3771,9 +3871,23 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         information.setText(parameterHelp(blendDial->slider.getName(), getStripHelp(blendDial->slider)),
                             juce::dontSendNotification);
     };
-    hybridDial = addDial("hybridBalance", "HYBRID", "Balance algorithmic and convolution wet signals; 0% algorithmic, 100% convolution.");
+    hybridDial = addDial("hybridBalance", "HYBRID", "Balance algorithmic and convolution wet signals; -100% algorithmic, 0% equal, +100% convolution.");
     hybridDial->slider.getProperties().set("compactIrValue", true);
-    hybridDial->slider.setTextValueSuffix("%");
+    hybridDial->slider.setColour(juce::Slider::rotarySliderFillColourId, freezeActiveColour);
+    hybridDial->slider.getProperties().set("fixedRotaryColour", true);
+    hybridDial->slider.getProperties().set("rotaryFillCentre", 50.0);
+    hybridDial->slider.textFromValueFunction = signedBalanceText;
+    hybridDial->slider.valueFromTextFunction = signedBalanceFromText;
+    hybridDial->slider.updateText();
+    algorithmicFeedbackDial = addDial("algorithmicFeedback", "FDBK", "Return the Algorithmic wet signal to its own input for extended, evolving tails; 0% is off. Independent of Convolution feedback.");
+    convolutionFeedbackDial = addDial("convolutionFeedback", "FDBK", "Return the Convolution wet signal to its own input for extended, evolving tails; 0% is off. Independent of Algorithmic feedback.");
+    for (auto* dial : { algorithmicFeedbackDial, convolutionFeedbackDial })
+    {
+        dial->slider.getProperties().set("compactIrValue", true);
+        dial->slider.textFromValueFunction = [](double value) { return juce::String(value, 1) + "%"; };
+        dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        dial->slider.updateText();
+    }
     freezeTimeDial = addDial(expansefx::reverb::freezeTimeId, "FRZ TIME",
         "Maximum hold duration from capture; INF holds until released. SYNC selects musical lengths up to eight bars (or INF). Shared by all reverb modes.");
     freezeTimeDial->slider.getProperties().set("compactIrValue", true);
@@ -3825,6 +3939,14 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         "Blend dry and processed audio.");
     mixDial->slider.setCentreDetent(50.0, 2.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    mixDial->slider.textFromValueFunction = [](double value)
+    {
+        const double signedValue = 2.0 * value - 100.0;
+        return juce::String(signedValue > 0.0 ? "+" : "") + juce::String(signedValue, 1) + "%";
+    };
+    mixDial->slider.valueFromTextFunction = [](const juce::String& text)
+    { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * static_cast<double>(text.getFloatValue())); };
+    mixDial->slider.updateText();
     outputDial = addDial(
         "output", "OUT",
         "Adjust the final output level. 0 dB is unity gain.");
@@ -3890,6 +4012,14 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         juce::Slider::NoTextBox, false, 0, 0);
     browserMixDial->slider.setCentreDetent(50.0, 2.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
+    browserMixDial->slider.textFromValueFunction = [](double value)
+    {
+        const double signedValue = 2.0 * value - 100.0;
+        return juce::String(signedValue > 0.0 ? "+" : "") + juce::String(signedValue, 1) + "%";
+    };
+    browserMixDial->slider.valueFromTextFunction = [](const juce::String& text)
+    { return juce::jlimit(0.0, 100.0, 50.0 + 0.5 * static_cast<double>(text.getFloatValue())); };
+    browserMixDial->slider.updateText();
     browserMixDial->slider.setVisible(false);
     browserMixDial->label.setVisible(false);
 
@@ -3916,9 +4046,9 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         content.addAndMakeVisible(label);
     };
 
-    for (std::size_t i = 0; i < expansefx::reverb::shapeNames.size(); ++i)
-        wetShapeBox.addItem(expansefx::reverb::shapeNames[i], static_cast<int>(i) + 1);
-    configureCombo(wetShapeBox, wetShapeLabel, "Shape", "Bloom rises into a natural tail; Gated holds then fades; Natural is unchanged; Reverse rises then fades; Swell smoothly rises and falls.");
+    for (const int index : { 0, 5, 1, 2, 3, 4 })
+        wetShapeBox.addItem(expansefx::reverb::shapeNames[static_cast<std::size_t>(index)], index + 1);
+    configureCombo(wetShapeBox, wetShapeLabel, "Shape", "Bloom rises into a natural tail; Gated holds then fades; Natural is unchanged; Reverse rises then fades; Swell smoothly rises and falls; Contour adjusts decay curvature and gain.");
     wetShapeLabel.setMinimumHorizontalScale(1.0f);
     wetShapeBox.getProperties().set("compactClosedCombo", true);
     wetShapeBox.getProperties().set("midiLearnId", expansefx::reverb::shapeModeId);
@@ -3926,7 +4056,13 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         "Wet envelope duration, including pre-delay. No effect on Natural. Gated counts from the last audible input; other shapes count from onset. Swell uses it for the rise.");
     wetShapeReleaseDial = addDial(expansefx::reverb::shapeReleaseId, "SH REL",
         "Fade-out duration after Shape Time for Gated, Reverse and Swell. No effect on Bloom or Natural.");
-    const auto configureShapeDial = [this](Dial* dial, juce::Label& valueLabel, const char* fullName)
+    wetShapeCurveDial = addDial(expansefx::reverb::shapeCurveId, "SH CURVE",
+        "Decay contour: 0% sharp, 50% natural, 100% soft and sustained. Changes the shared wet envelope outside feedback.");
+    wetShapeGainDial = addDial(expansefx::reverb::shapeGainId, "SH GAIN",
+        "Adjust the Contour wet level from -12 to +6 dB; 0 dB is unchanged. Large peaks are protected.");
+    wetShapeCurveDial->slider.getProperties().set("rotaryFillCentre", 50.0);
+    wetShapeGainDial->slider.getProperties().set("rotaryFillCentre", 0.0);
+    const auto configureShapeDial = [this](Dial* dial, juce::Label& valueLabel, const char* fullName, bool timeControl = true)
     {
         setPairedStripHelp(dial->slider, dial->label, fullName, dial->help);
         dial->label.headingRightAligned = true;
@@ -3945,15 +4081,25 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         valueLabel.setEditable(true, true, false);
         content.addAndMakeVisible(valueLabel);
         dial->slider.setMouseDragSensitivity(200);
-        dial->slider.textFromValueFunction = [](double value)
+        if (timeControl)
         {
-            return value < 1.0 ? juce::String(juce::roundToInt(value * 1000.0)) + " ms"
-                               : juce::String(value, 3) + " s";
-        };
-        dial->slider.valueFromTextFunction = [](const juce::String& text)
+            dial->slider.textFromValueFunction = [](double value)
+            {
+                return value < 1.0 ? juce::String(juce::roundToInt(value * 1000.0)) + " ms"
+                                   : juce::String(value, 3) + " s";
+            };
+            dial->slider.valueFromTextFunction = [](const juce::String& text)
+            {
+                return text.trim().endsWithIgnoreCase("ms") ? text.getDoubleValue() * 0.001 : text.getDoubleValue();
+            };
+        }
+        else
         {
-            return text.trim().endsWithIgnoreCase("ms") ? text.getDoubleValue() * 0.001 : text.getDoubleValue();
-        };
+            const bool isGain = dial == wetShapeGainDial;
+            dial->slider.textFromValueFunction = [isGain](double value)
+            { return juce::String(isGain && value > 0.0 ? "+" : "") + juce::String(value, 1) + (isGain ? " dB" : "%"); };
+            dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        }
         const auto refreshValue = [dial, &valueLabel]
         {
             if (!valueLabel.isBeingEdited())
@@ -3974,6 +4120,8 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     };
     configureShapeDial(wetShapeTimeDial, wetShapeTimeValue, "Shape Time");
     configureShapeDial(wetShapeReleaseDial, wetShapeReleaseValue, "Shape Release");
+    configureShapeDial(wetShapeCurveDial, wetShapeCurveValue, "Shape Curve", false);
+    configureShapeDial(wetShapeGainDial, wetShapeGainValue, "Shape Gain", false);
     for (std::size_t i = 0; i < duckDials.size(); ++i)
     {
         const auto& spec = expansefx::reverb::duckParameters[i];
@@ -4089,7 +4237,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     duckMeterValue.setJustificationType(juce::Justification::centredRight);
     duckMeterLabel.setText("GAIN REDUCTION", juce::dontSendNotification);
     duckMeterValue.setText("0.0 dB", juce::dontSendNotification);
-    wetShapeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(processor.parameters, expansefx::reverb::shapeModeId, wetShapeBox);
+    wetShapeAttachment = std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(expansefx::reverb::shapeModeId), wetShapeBox);
 
     for (int i = 0; i < expansefx::reverb::typeCount; ++i)
         reverbTypeBox.addItem(expansefx::reverb::typeNames[static_cast<std::size_t>(i)], i + 1);
@@ -4547,6 +4695,16 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         setSequencerOpen(sequencerButton.getToggleState());
     };
     content.addAndMakeVisible(sequencerButton);
+    sequencerButton.getProperties().set("hasSequencerPower", true);
+    sequencerPowerButton.setName("Sequencer On");
+    setStripHelp(sequencerPowerButton, "Enable or disable sequencer modulation");
+    sequencerPowerButton.setClickingTogglesState(true);
+    sequencerPowerButton.getProperties().set("midiLearnId", "sequencerEnabled");
+    sequencerPowerButton.getProperties().set("statusLedOnly", true);
+    sequencerPowerButton.getProperties().set("activeColour", powerLedColour.toString());
+    sequencerButton.addAndMakeVisible(sequencerPowerButton);
+    sequencerPowerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+        processor.parameters, "sequencerEnabled", sequencerPowerButton);
 
     midiLearnOverlay = std::make_unique<MidiLearnOverlay>(*this);
     content.addChildComponent(*midiLearnOverlay);
@@ -4912,6 +5070,26 @@ void ExpanseAudioProcessorEditor::chooseIrExport()
         });
 }
 
+void ExpanseAudioProcessorEditor::updateShapeControls()
+{
+    using namespace expansefx::reverb;
+    const auto mode = processor.getWetShapeSettings().mode;
+    const bool contour = mode == ShapeMode::contour;
+    const auto update = [this](Dial* dial, juce::Label& value, bool show, bool enabled)
+    {
+        for (auto* component : std::array<juce::Component*, 3>{ &dial->slider, &dial->label, &value })
+        {
+            component->setVisible(!presetBrowserOpen && show);
+            component->setEnabled(enabled);
+            component->setAlpha(enabled ? 1.0f : 0.48f);
+        }
+    };
+    update(wetShapeTimeDial, wetShapeTimeValue, !contour, usesShapeTime(mode));
+    update(wetShapeReleaseDial, wetShapeReleaseValue, !contour, usesShapeRelease(mode));
+    update(wetShapeCurveDial, wetShapeCurveValue, contour, contour);
+    update(wetShapeGainDial, wetShapeGainValue, contour, contour);
+}
+
 void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
 {
     const int engine = processor.getEngineSelection();
@@ -4964,7 +5142,9 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
                 static_cast<std::size_t>(irPosition - irDials.begin())));
         const bool duckDial = std::find(duckDials.begin(), duckDials.end(), dial.get()) != duckDials.end();
         const bool show = visible && (!duckDial || duckView) && (!algorithmicDial || algorithmicPage)
-            && (!irDial || fxDial || irPage) && (!fxDial || (fxView && !duckView && !designerView)) && contextualVisible;
+            && (!irDial || fxDial || irPage) && (!fxDial || (fxView && !duckView && !designerView)) && contextualVisible
+            && (dial.get() != algorithmicFeedbackDial || algorithmicPage)
+            && (dial.get() != convolutionFeedbackDial || irPage);
         dial->slider.setVisible(show);
         dial->label.setVisible(show);
         if (dial.get() == hybridDial)
@@ -4986,24 +5166,7 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
         }
     }
 
-    const auto shapeMode = processor.getWetShapeSettings().mode;
-    const bool timeUsed = shapeMode != expansefx::reverb::ShapeMode::natural;
-    if (wetShapeTimeDial->slider.isEnabled() != timeUsed)
-    {
-        wetShapeTimeDial->slider.setEnabled(timeUsed);
-        wetShapeTimeDial->label.setEnabled(timeUsed);
-        wetShapeTimeValue.setEnabled(timeUsed);
-        wetShapeTimeDial->slider.setAlpha(timeUsed ? 1.0f : 0.48f);
-        wetShapeTimeDial->label.setAlpha(timeUsed ? 1.0f : 0.48f);
-        wetShapeTimeValue.setAlpha(timeUsed ? 1.0f : 0.48f);
-    }
-    const bool releaseUsed = expansefx::reverb::usesShapeRelease(shapeMode);
-    wetShapeReleaseDial->slider.setEnabled(releaseUsed);
-    wetShapeReleaseDial->label.setEnabled(releaseUsed);
-    wetShapeReleaseValue.setEnabled(releaseUsed);
-    wetShapeReleaseDial->slider.setAlpha(releaseUsed ? 1.0f : 0.48f);
-    wetShapeReleaseDial->label.setAlpha(releaseUsed ? 1.0f : 0.48f);
-    wetShapeReleaseValue.setAlpha(releaseUsed ? 1.0f : 0.48f);
+    updateShapeControls();
     algorithmicEngineButton.setVisible(true);
     convolutionEngineButton.setVisible(true);
     hybridEngineButton.setVisible(true);
@@ -5060,7 +5223,7 @@ void ExpanseAudioProcessorEditor::updatePresetBrowserVisibility()
     duckMeterValue.setVisible(!presetBrowserOpen && duckView);
     for (auto* component : std::array<juce::Component*, 3>{ &duckSourceLabel, &duckInternalButton, &duckExternalButton })
         component->setVisible(!presetBrowserOpen && duckView);
-    for (auto* component : std::array<juce::Component*, 4>{ &wetShapeBox, &wetShapeLabel, &wetShapeTimeValue, &wetShapeReleaseValue })
+    for (auto* component : std::array<juce::Component*, 2>{ &wetShapeBox, &wetShapeLabel })
         component->setVisible(!presetBrowserOpen);
     irReverseButton.setVisible(!presetBrowserOpen && irPage);
     irFileLabelA.setVisible(irPage);
@@ -6509,8 +6672,8 @@ void ExpanseAudioProcessorEditor::resized()
 
     // A single algorithmic layout regardless of whether Hybrid is linked.
     // Reserve the same first slot as Convolution for the shared Hybrid balance.
-    constexpr std::array<std::size_t, 16> algorithmicOrder {{ 0, 6, 2, 4, 8, 10, 12, 14,
-                                                            1, 5, 7, 3, 9, 11, 13, 15 }};
+    constexpr std::array<std::size_t, 16> algorithmicOrder {{ 0, 6, 2, 4, 9, 10, 13, 14,
+                                                            1, 5, 7, 3, 8, 11, 12, 15 }};
     static_assert(algorithmicOrder.size() + 10 == expansefx::reverb::parameters.size());
     constexpr int irPitch = 55;
     constexpr int irColumns = 10;
@@ -6568,6 +6731,8 @@ void ExpanseAudioProcessorEditor::resized()
     placeCompactDial(freezeTimeDial, fxCentre + 3 * fxPitch, 1, fxPitch);
     freezeSyncButton.setBounds(fxCentre + 3 * fxPitch - 30, 201, 60, 24);
     placeCompactIrDial(hybridDial, 0, 0);
+    placeCompactIrDial(algorithmicFeedbackDial, 0, 1);
+    placeCompactIrDial(convolutionFeedbackDial, 0, 1);
     // Identical SHAPE knob, label and value geometry on both engine pages.
     constexpr int footerY = 205;
     wetShapeLabel.setBounds(690, footerY, 48, 24);
@@ -6587,6 +6752,8 @@ void ExpanseAudioProcessorEditor::resized()
     };
     placeShapeDial(wetShapeTimeDial, wetShapeTimeValue, 0);
     placeShapeDial(wetShapeReleaseDial, wetShapeReleaseValue, 1);
+    placeShapeDial(wetShapeCurveDial, wetShapeCurveValue, 0);
+    placeShapeDial(wetShapeGainDial, wetShapeGainValue, 1);
     // Main right inset panel: x=274, bottom=232. Centre REVERSE/status
     // as one footer group, leaving DUCK and SHAPE in their original positions.
     duckViewButton.setBounds(280, 200, 30, 26);
@@ -6667,12 +6834,12 @@ void ExpanseAudioProcessorEditor::resized()
     irDials[20]->label.setBounds(322, 2, 44, 12);
     irDials[20]->slider.setBounds(329, 16, 30, 30);
     loadIrButton.setBounds(370, 7, 17, 17);
-    irFileLabelA.setBounds(391, 7, 127, 17);
-    clearIrButton.setBounds(522, 7, 17, 17);
+    irFileLabelA.setBounds(391, 7, 122, 17);
+    clearIrButton.setBounds(517, 7, 17, 17);
     loadIrBButton.setBounds(370, 28, 17, 17);
-    irFileLabelB.setBounds(391, 28, 127, 17);
-    clearIrBButton.setBounds(522, 28, 17, 17);
-    exportIrButton.setBounds(545, 13, 26, 26);
+    irFileLabelB.setBounds(391, 28, 122, 17);
+    clearIrBButton.setBounds(517, 28, 17, 17);
+    exportIrButton.setBounds(540, 13, 26, 26);
     freezeButton.setBounds(574, 13, 26, 26);
     freezeModeButton.setBounds(603, 13, 16, 26);
     const juce::Font viewFont(juce::FontOptions(dca::compactRadio::optionFontSize, juce::Font::bold));
@@ -6705,19 +6872,20 @@ void ExpanseAudioProcessorEditor::resized()
     bypassButton.setBounds(designWidth - 47, 16, 30, 30);
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
-    presetListLabel.setBounds(298, 66, 560, 14);
+    presetListLabel.setBounds(298, 66, 544, 14);
     presetFolderTree.setBounds(26, 82, 256, 168);
-    presetList.setBounds(296, 82, 564, 168);
+    presetList.setBounds(296, 82, 548, 168);
     presetSaveButton.setBounds(870, 85, 26, 26);
     presetSaveAsButton.setBounds(870, 130, 26, 26);
     presetOpenFolderButton.setBounds(870, 175, 26, 26);
 
-    information.setBounds(25, 236, 765, 28);
-    midiLearnButton.setBounds(800, 236, 26, 26);
-    randomButton.setBounds(836, 236, 26, 26);
-    sequencerButton.setBounds(presetBrowserOpen ? 865 : 872,
+    information.setBounds(25, 236, 755, 28);
+    midiLearnButton.setBounds(790, 236, 26, 26);
+    randomButton.setBounds(826, 236, 26, 26);
+    sequencerButton.setBounds(presetBrowserOpen ? 855 : 862,
                               presetBrowserOpen ? 220 : 236,
-                              36, 26);
+                              46, 26);
+    sequencerPowerButton.setBounds(2, 3, 16, 20);
     if (sequencerPanel != nullptr)
         sequencerPanel->setBounds(
             8, collapsedDesignHeight, designWidth - 16,
@@ -6767,27 +6935,7 @@ void ExpanseAudioProcessorEditor::timerCallback()
     if (sequencerOpen && sequencerPanel != nullptr)
         sequencerPanel->timerTick();
     updateAnimatedParameterDisplays();
-    const auto shapeMode = processor.getWetShapeSettings().mode;
-    const bool timeUsed = shapeMode != expansefx::reverb::ShapeMode::natural;
-    if (wetShapeTimeDial->slider.isEnabled() != timeUsed)
-    {
-        wetShapeTimeDial->slider.setEnabled(timeUsed);
-        wetShapeTimeDial->label.setEnabled(timeUsed);
-        wetShapeTimeValue.setEnabled(timeUsed);
-        wetShapeTimeDial->slider.setAlpha(timeUsed ? 1.0f : 0.48f);
-        wetShapeTimeDial->label.setAlpha(timeUsed ? 1.0f : 0.48f);
-        wetShapeTimeValue.setAlpha(timeUsed ? 1.0f : 0.48f);
-    }
-    const bool releaseUsed = expansefx::reverb::usesShapeRelease(shapeMode);
-    if (wetShapeReleaseDial->slider.isEnabled() != releaseUsed)
-    {
-        wetShapeReleaseDial->slider.setEnabled(releaseUsed);
-        wetShapeReleaseDial->label.setEnabled(releaseUsed);
-        wetShapeReleaseValue.setEnabled(releaseUsed);
-        wetShapeReleaseDial->slider.setAlpha(releaseUsed ? 1.0f : 0.48f);
-        wetShapeReleaseDial->label.setAlpha(releaseUsed ? 1.0f : 0.48f);
-        wetShapeReleaseValue.setAlpha(releaseUsed ? 1.0f : 0.48f);
-    }
+    updateShapeControls();
 
     if (duckView && !presetBrowserOpen && isShowing())
     {
@@ -6840,9 +6988,10 @@ void ExpanseAudioProcessorEditor::timerCallback()
             irDecayDirty = true;
             const auto updateFile = [](IrFilenameLabel& label, const juce::String& name)
             {
-                const auto text = name.isEmpty() ? juce::String("No WAV loaded") : name;
+                const auto text = name.isEmpty() ? juce::String("No WAV loaded")
+                    : (name.endsWithIgnoreCase(".wav") ? name.dropLastCharacters(4) : name);
                 label.setText(text, juce::dontSendNotification);
-                setStripHelp(label, text);
+                setStripHelp(label, name.isEmpty() ? text : name);
             };
             updateFile(irFileLabelA, next.name);
             updateFile(irFileLabelB, next.nameB);
@@ -6867,10 +7016,23 @@ void ExpanseAudioProcessorEditor::timerCallback()
     if (irGraphVisible && irView == 0)
     {
         auto shape = processor.getWetShapeSettings();
-        if (shape.mode == expansefx::reverb::ShapeMode::natural)
+        if (!expansefx::reverb::usesShapeTime(shape.mode))
             shape.timeSeconds = expansefx::reverb::shapeTimeDefault;
         if (!expansefx::reverb::usesShapeRelease(shape.mode))
             shape.releaseSeconds = expansefx::reverb::shapeReleaseDefault;
+        if (shape.mode == expansefx::reverb::ShapeMode::contour)
+        {
+            const auto alg = processor.getRoomSettings();
+            const float blend = selectedEngine == 1 ? 1.0f : selectedEngine == 2
+                ? static_cast<float>(hybridDial->slider.getValue() * 0.01) : 0.0f;
+            shape.contourSeconds = expansefx::reverb::contourDuration(alg[0] + 0.001f * alg[2],
+                irStatus.response.seconds, blend);
+        }
+        else
+        {
+            shape.curve = expansefx::reverb::shapeCurveDefault;
+            shape.gainDb = expansefx::reverb::shapeGainDefault;
+        }
         if (irDecayDirty || shape != lastIrResponseShape)
         {
             irDecayResponse = irStatus.decayEnergy
@@ -6892,10 +7054,23 @@ void ExpanseAudioProcessorEditor::timerCallback()
     {
         auto settings = processor.getRoomSettings();
         auto shapeSettings = processor.getWetShapeSettings();
-        if (shapeSettings.mode == expansefx::reverb::ShapeMode::natural)
+        if (!expansefx::reverb::usesShapeTime(shapeSettings.mode))
             shapeSettings.timeSeconds = expansefx::reverb::shapeTimeDefault;
         if (!expansefx::reverb::usesShapeRelease(shapeSettings.mode))
             shapeSettings.releaseSeconds = expansefx::reverb::shapeReleaseDefault;
+        if (shapeSettings.mode == expansefx::reverb::ShapeMode::contour)
+        {
+            const auto alg = processor.getRoomSettings();
+            const float blend = selectedEngine == 1 ? 1.0f : selectedEngine == 2
+                ? static_cast<float>(hybridDial->slider.getValue() * 0.01) : 0.0f;
+            shapeSettings.contourSeconds = expansefx::reverb::contourDuration(alg[0] + 0.001f * alg[2],
+                irStatus.response.seconds, blend);
+        }
+        else
+        {
+            shapeSettings.curve = expansefx::reverb::shapeCurveDefault;
+            shapeSettings.gainDb = expansefx::reverb::shapeGainDefault;
+        }
         const int rate = processor.getRoomResponseRate();
         const auto type = processor.getReverbType();
         // Hidden type-specific parameters cannot affect this measurement.

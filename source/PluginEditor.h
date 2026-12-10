@@ -1,4 +1,5 @@
 #pragma once
+#include "SortedChoiceAttachment.h"
 
 #include "PluginProcessor.h"
 #include "ExpanseRoomResponse.h"
@@ -277,6 +278,8 @@ private:
     dca::compactRadio::LedLabelToggle algorithmicEngineButton, convolutionEngineButton;
     dca::compactRadio::LedLabelToggle hybridEngineButton;
     Dial* hybridDial = nullptr;
+    Dial* algorithmicFeedbackDial = nullptr;
+    Dial* convolutionFeedbackDial = nullptr;
     Dial* freezeTimeDial = nullptr;
     Dial* freezeBufferDial = nullptr;
     dca::compactRadio::LedLabelToggle freezeSyncButton;
@@ -286,6 +289,9 @@ private:
     Dial* wetShapeTimeDial = nullptr;
     Dial* wetShapeReleaseDial = nullptr;
     juce::Label wetShapeTimeValue, wetShapeReleaseValue;
+    Dial* wetShapeCurveDial = nullptr;
+    Dial* wetShapeGainDial = nullptr;
+    juce::Label wetShapeCurveValue, wetShapeGainValue;
     std::array<Dial*, expansefx::reverb::duckParameters.size()> duckDials {};
     class FreezeGestureButton final : public juce::ToggleButton
     {
@@ -368,7 +374,7 @@ private:
     std::unique_ptr<juce::ParameterAttachment> duckSourceAttachment;
     bool duckView = false, designerView = false, fxView = false;
     float displayedDuckReduction = 0.0f;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> wetShapeAttachment;
+    std::unique_ptr<dca::SortedChoiceAttachment> wetShapeAttachment;
     SteppedComboBox reverbTypeBox, roomSpaceBox, hallSpaceBox, chamberSpaceBox, plateSpaceBox, ambienceSpaceBox, vintageSpaceBox, springSpaceBox, shimmerSpaceBox, cloudSpaceBox, granularSpaceBox, resonatorSpaceBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> reverbTypeAttachment, roomSpaceAttachment, hallSpaceAttachment, chamberSpaceAttachment, plateSpaceAttachment, ambienceSpaceAttachment, vintageSpaceAttachment, springSpaceAttachment, shimmerSpaceAttachment, cloudSpaceAttachment, granularSpaceAttachment, resonatorSpaceAttachment;
     std::unique_ptr<juce::ParameterAttachment> engineAttachment;
@@ -419,6 +425,8 @@ private:
     juce::ToggleButton midiLearnButton;
     juce::ToggleButton randomButton { "!!!" };
     juce::ToggleButton sequencerButton { "SEQ" };
+    juce::ToggleButton sequencerPowerButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sequencerPowerAttachment;
     std::unique_ptr<SequencerPanel> sequencerPanel;
     std::unique_ptr<MidiLearnOverlay> midiLearnOverlay;
     void setMidiLearnOpen(bool);
@@ -457,6 +465,7 @@ private:
     void paintPanelSurround(juce::Graphics&, juce::Rectangle<float>, float globalY) const;
     void setPresetBrowserOpen(bool);
     void updatePresetBrowserVisibility();
+    void updateShapeControls();
     void rebuildPresetFolderTree();
     void selectPresetFolder(const juce::File&);
     void selectFavouritePresets();

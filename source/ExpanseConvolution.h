@@ -35,6 +35,7 @@ public:
         juce::AudioBuffer<float> wet;
         std::vector<float> gate;
         std::uint64_t ticket;
+        float durationSeconds = 0.0f;
     };
     struct Status
     {
@@ -513,6 +514,7 @@ private:
         const int head = std::max(1024, 4 * block);
         const int partitionHead = length * rate / sourceRate >= std::max(4096, 4 * head) ? head : 0;
         auto result = std::make_unique<Kernel>(block, ticket, partitionHead);
+        result->durationSeconds = static_cast<float>(length / sourceRate);
         // Loading BEFORE prepare makes the first requested IR available when
         // prepare returns. No trim: leading silence and deliberate tails survive.
         using C = juce::dsp::Convolution;

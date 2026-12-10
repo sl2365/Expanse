@@ -1,8 +1,26 @@
 #pragma once
 #include <array>
+#include <algorithm>
+#include <cmath>
 
 namespace expansefx::reverb
 {
+// Offset-log travel gives a finite slope at the minimum, including Off/INF.
+inline float dialTravelFromNormalised(float start, float end, float position, float scale) noexcept
+{
+    if (position <= 0.0f) return start;
+    if (position >= 1.0f) return end;
+    return start + scale * std::expm1(position * std::log1p((end - start) / scale));
+}
+inline float dialTravelToNormalised(float start, float end, float value, float scale) noexcept
+{
+    if (value <= start) return 0.0f;
+    if (value >= end) return 1.0f;
+    return std::log1p((value - start) / scale) / std::log1p((end - start) / scale);
+}
+inline constexpr float signedBalance(float value) noexcept { return 2.0f * value - 100.0f; }
+inline constexpr float storedBalance(float value) noexcept { return 0.5f * (value + 100.0f); }
+
 // Shared parameter metadata for all algorithmic reverb engines.
 struct ParameterSpec
 {
@@ -20,9 +38,9 @@ inline constexpr std::array<ParameterSpec, 26> parameters {{
     { "reverbPreDelay", "Pre-Delay", "PRE-DLY", "Time before the first reverberant sound.", "ms", 0.0f, 500.0f, 0.1f, 20.0f, 30.0f, 1 },
     { "reverbDiffusion", "Diffusion", "DIFF", "Smoothness and scattering of reflections.", "%", 0.0f, 100.0f, 0.1f, 75.0f, 50.0f, 1 },
     { "reverbDensity", "Density", "DENS", "Concentration of reflections in the tail.", "%", 0.0f, 100.0f, 0.1f, 75.0f, 50.0f, 1 },
-    { "reverbDamping", "Damping", "DAMP", "Amount of high-frequency absorption during decay.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "reverbDamping", "Damping", "DAMP", "Amount of high-frequency absorption during decay.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "reverbWidth", "Width", "WIDTH", "Stereo spread of the reverberant signal.", "%", 0.0f, 200.0f, 0.1f, 100.0f, 100.0f, 1 },
-    { "reverbBalance", "Early / Late", "ELY/LT", "Balance between early reflections and the late tail; 0% early, 100% late.", "%", 0.0f, 100.0f, 0.1f, 70.0f, 50.0f, 1 },
+    { "reverbBalance", "Early / Late", "ELY/LT", "Balance between early reflections and the late tail; -100% early, 0% balanced, +100% late.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
     { "reverbLowCut", "Low Cut", "LO CUT", "Remove low frequencies from the algorithmic wet signal; 20 Hz is off.", "Hz", 20.0f, 2000.0f, 1.0f, 20.0f, 200.0f, 0 },
     { "reverbHighCut", "High Cut", "HI CUT", "Remove high frequencies from the algorithmic wet signal; 20000 Hz is off.", "Hz", 1000.0f, 20000.0f, 1.0f, 20000.0f, 6000.0f, 0 },
     { "reverbModRate", "Modulation Rate", "MD RTE", "Speed of the algorithmic wet modulation.", "Hz", 0.05f, 5.0f, 0.01f, 0.35f, 0.7f, 2 },

@@ -17,7 +17,8 @@ enum class Direction
     bounce,
     reverse,
     played,
-    random
+    random,
+    once
 };
 
 enum class GateStepMode
@@ -52,7 +53,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 50> targets
+inline constexpr std::array<TargetInfo, 54> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -103,7 +104,11 @@ inline constexpr std::array<TargetInfo, 50> targets
     { "designerFeedbackColour", "Designer Feedback Colour" },
     { "designerFeedbackDispersion", "Designer Feedback Dispersion" },
     { "wetFreezeTime", "Freeze Time" },
-    { "wetFreezeBuffer", "Freeze Buffer" }
+    { "wetFreezeBuffer", "Freeze Buffer" },
+    { "wetShapeCurve", "Shape Curve" },
+    { "wetShapeGain", "Shape Gain" },
+    { "algorithmicFeedback", "Algorithmic Feedback" },
+    { "convolutionFeedback", "Convolution Feedback" }
 }};
 
 // Block-local assignment snapshot. Negative means unassigned; zero is a
@@ -134,6 +139,10 @@ inline constexpr int irLiveFirstTargetChoice = 33;
 inline constexpr int typeSpecificFirstTargetChoice = 39;
 inline constexpr int freezeTimeTargetChoice = 49;
 inline constexpr int freezeBufferTargetChoice = 50;
+inline constexpr int shapeCurveTargetChoice = 51;
+inline constexpr int shapeGainTargetChoice = 52;
+inline constexpr int algorithmicFeedbackTargetChoice = 53;
+inline constexpr int convolutionFeedbackTargetChoice = 54;
 inline constexpr int algorithmicTargetChoice(std::size_t index) noexcept
 {
     return index < 16 ? roomFirstTargetChoice + static_cast<int>(index)
@@ -280,10 +289,23 @@ struct Position
     float fraction = 0.0f;
 };
 
+// One-shot playback has a half-open range. Never wrap the gate or modulation.
+inline bool oncePhaseActive(double phase, int length) noexcept
+{
+    return phase >= 0.0 && phase < static_cast<double>(length);
+}
+
 inline Position positionForPhase(double phase, int length,
                                  Direction direction) noexcept
 {
     length = juce::jmax(1, length);
+    if (direction == Direction::once)
+    {
+        phase = juce::jlimit(0.0, static_cast<double>(length), phase);
+        const int tick = juce::jmin(length - 1, static_cast<int>(std::floor(phase)));
+        return { tick, juce::jmax(0, tick - 1),
+                 static_cast<float>(phase - static_cast<double>(tick)) };
+    }
     const int cycleLength = direction == Direction::bounce && length > 1
                           ? 2 * (length - 1)
                           : direction == Direction::random ? length * 8

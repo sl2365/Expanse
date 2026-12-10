@@ -22,7 +22,7 @@ public:
 
     Response shapedResponse(const Response& original, ShapeSettings settings) const noexcept
     {
-        if (settings.mode == ShapeMode::natural || original.seconds <= 0.0f) return original;
+        if (settings.mode == ShapeMode::natural || (settings.mode == ShapeMode::contour && settings.neutralContour()) || original.seconds <= 0.0f) return original;
         Response result = original;
         WetShape shape;
         shape.prepare(rate, settings);

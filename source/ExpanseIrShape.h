@@ -32,11 +32,11 @@ inline constexpr std::array<ParameterSpec, 25> irShapeParameters {{
     { "irLoFi", "FX Lo-Fi", "LO-FI", "Reduce wet-signal sample rate; zero bypasses it.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irStart", "IR Start", "START", "Skip this percentage of the original WAV before retaining LENGTH.", "%", 0.0f, 99.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irCurve", "IR Curve", "CURVE", "Shape attack and release fades; zero is linear.", "%", -100.0f, 100.0f, 0.1f, 0.0f, 0.0f, 1 },
-    { "irBlend", "IR Blend", "BLEND", "Mix WAV A and B before shared IR editing; 0% is A, 100% is B.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
+    { "irBlend", "IR Blend", "BLEND", "Mix WAV A and B before shared IR editing; -100% is A, 0% equal, +100% is B.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irDiffusion", "IR Diffusion", "DIFF", "Smooth the IR with short, progressively scattered reflections; zero preserves the original response.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irDensity", "IR Density", "DENS", "Fill sparse reflection gaps with a dense short reflection network; zero bypasses enhancement.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "irPreDelay", "IR Pre-Delay", "PRE-DLY", "Add silence before the edited IR; 0 ms preserves its original timing.", "ms", 0.0f, 500.0f, 0.1f, 0.0f, 30.0f, 1 },
-    { "irEarlyLate", "IR Early / Late", "ELY/LT", "Balance early reflections and the late tail of the edited IR; 50% is unchanged.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 }
+    { "irEarlyLate", "IR Early / Late", "ELY/LT", "Balance early reflections and the late tail of the edited IR; -100% early, 0% unchanged, +100% late.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 }
 }};
 // These six effects already have live wet-signal implementations. These shared FX
 // controls are sequencer targets; never modulate the worker's kernel inputs.

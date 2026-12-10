@@ -1,3 +1,29 @@
+## v1.83.7 — Independent branch feedback (2026-12-10)
+
+- Add independent Algorithmic and Convolution FDBK controls below HYBRID, 0–100%, default 0%. Each branch recirculates its own wet signal via a 40 ms return, smoothed gain and stereo-linked bounded return before global processing. Convolution crossfades share the same return; no kernel rebuild is required. Inactive branches reset their return history. Append parameters and sequencer targets 53–54; preserve previous stored IDs and schema 51. Missing feedback controls default to zero. Graphs and export exclude live feedback. Normalised target-selector automation may need adjustment. Resources excluded.
+
+- Standalone C++17 warning-as-error validation at 44.1/48/96/192 kHz: 72 cases, including 48 engine renders, 12,167,200 exact channel comparisons (neutral algorithmic or per-sample vs chunked feedback return), and 5,473,440 finite enhanced algorithmic frames. Actual JUCE convolution FFT, Windows build, GUI and listening remain unverified.
+
+## v1.83.6 — 2026-12-10
+
+- Fix MIDI Learn overlay grouping: header SEQ power and panel ON have separate outlines and hit areas, sharing one MIDI parameter and CC assignment. Preserve grouped radio/nudge targets. Reduce SEQ width from 52 to 46 px, retaining the 8 px LED, right edge and adjacent button gaps. GUI only; Windows build and host interaction remain unverified.
+
+## v1.83.5 — 2026-12-10
+
+- Move the independent green header SEQ power LED to the left of the text and reduce its diameter from 10 to 8 px. Preserve button size, hit area size, adjacent spacing, panel ON LED and all sequencer behaviour including ONCE. GUI only; Windows compilation and visual confirmation remain outstanding.
+
+## v1.83.4 — 2026-12-10
+
+- Add scroll editing and live step-value help, arrow cursor, signed MIX display, green SEQ power LED in header and panel, orange HOST SYNC, small bipolar Depth/Offset knobs, and note-triggered ONCE direction.
+- Sort visible direction choices without changing existing stored choice IDs.
+- Sort SHAPE menu without renumbering choices, set DAMP factory default to zero, match HYBRID rotary arc to its blue indicator, and compact WAV filename and export controls.
+
+## v1.83.3 — Contour and rotary control refinement (2026-12-10)
+
+- Add global Contour SHAPE with contextual SH CURVE (0–100%, neutral 50%) and SH GAIN (−12 to +6 dB, neutral 0 dB), reusing the existing two rightmost SHAPE slots. Smooth, onset-driven wet envelope outside feedback; duration follows nominal Algorithmic TIME + PRE-DLY, edited IR length, or Hybrid balance. Sharp attenuates the tail; soft adds a bounded lift before returning to unity. Stereo-linked protection limits contour-induced peaks. Natural and all existing shapes retain their previous DSP. Both controls are saved, automatable, MIDI-learnable and sequencer targets; append target choices 51 and 52 and SHAPE choice index 5 without renumbering existing values. Neutral defaults inserted for older released states (schema 51). Normalised graph includes Contour curvature; absolute gain is not plotted. Overlapping input tails are shaped together, not independently.
+- Replace aggressive power-skew mapping for TIME, FRZ TIME and both LO CUT knobs with continuous offset-logarithmic travel. First increments occupy approximately 0.48%, 2.12% and 0.78% of the respective dial travel. Preserve real units, saved values, parameter IDs, and INF/Off meanings. Existing normalised host automation and sequencer sweeps may behave differently for remapped parameters; added SHAPE and target choices can change normalised choice automation.
+- Algorithmic HI CUT above LO CUT; HI TIME above LO TIME. Reverse both LO CUT indicator arcs. Centre-origin indicators for Algorithmic WIDTH/LO TIME/HI TIME, Convolution CURVE/STRETCH/PITCH/WIDTH/LO EQ/HI EQ, header BLEND, HYBRID and both ELY/LT knobs. BLEND/HYBRID/ELY/LT display and accept −100% to +100%, while retaining the stored 0–100 range. Both ELY/LT factory defaults centre at 0% displayed (existing saved values untouched). Preserve all other positions and knob geometry.
+
 ## v1.83.2 — Freeze control alignment (2026-12-09)
 
 - Swap FRZ BUF and FRZ TIME in the fourth FX column so SYNC sits directly below FRZ TIME. All other geometry, DSP, sequencing, automation and presets unchanged.

@@ -9,6 +9,7 @@
 #include <limits>
 #include "ExpanseConvolution.h"
 #include "ExpanseConvolutionLevel.h"
+#include "ExpanseBranchFeedback.h"
 #include "ExpanseGlobalFx.h"
 #include "ThemePalette.h"
 #include <array>
@@ -39,7 +40,11 @@ public:
     // host bypass flag. JUCE supplies the separate native bypass parameter.
     // Keep CC capture in both audio callbacks, including host bypass.
     // Conservative upper bound for all algorithmic settings, including pre-delay.
-    double getTailLengthSeconds() const override { return load(raw.wetFreeze) >= 0.5f ? std::numeric_limits<double>::infinity() : 35.0; }
+    double getTailLengthSeconds() const override { return (load(raw.wetFreeze) >= 0.5f || load(raw.algorithmicFeedback) > 0.0f
+        || load(raw.convolutionFeedback) > 0.0f
+        || (load(raw.sequencerEnabled) >= 0.5f && (isSequencerTargetAssigned(expansefx::sequencer::algorithmicFeedbackTargetChoice)
+            || isSequencerTargetAssigned(expansefx::sequencer::convolutionFeedbackTargetChoice))))
+        ? std::numeric_limits<double>::infinity() : 35.0; }
     expansefx::reverb::AlgorithmicSettings getRoomSettings() const noexcept;
     expansefx::reverb::Type getReverbType() const noexcept;
     expansefx::reverb::RoomSpace getRoomSpace() const noexcept;
@@ -169,6 +174,8 @@ private:
         std::atomic<float>* resonatorSpace = nullptr;
         std::atomic<float>* reverbEngine = nullptr;
         std::atomic<float>* hybridBalance = nullptr;
+        std::atomic<float>* algorithmicFeedback = nullptr;
+        std::atomic<float>* convolutionFeedback = nullptr;
         std::atomic<float>* wetFreeze = nullptr;
         std::atomic<float>* wetFreezeTime = nullptr;
         std::atomic<float>* wetFreezeBuffer = nullptr;
@@ -176,6 +183,8 @@ private:
         std::atomic<float>* wetShape = nullptr;
         std::atomic<float>* wetShapeTime = nullptr;
         std::atomic<float>* wetShapeRelease = nullptr;
+        std::atomic<float>* wetShapeCurve = nullptr;
+        std::atomic<float>* wetShapeGain = nullptr;
         std::array<std::atomic<float>*, expansefx::reverb::duckParameters.size()> duck {};
         std::atomic<float>* duckSource = nullptr;
         std::atomic<float>* mix = nullptr;
@@ -222,6 +231,7 @@ private:
     std::atomic<int> activeSequencerStep { -1 };
     double sequencerFreePhase = 0.0;
     int sequencerHeldNotes = 0;
+    bool sequencerOnceRunning = false;
     float previousSequencerCanonical = 1.0f;
     float sequencerGateGain = 1.0f, gateSmoothing = 1.0f;
     std::array<juce::RangedAudioParameter*, expansefx::sequencer::targets.size()>
@@ -242,6 +252,7 @@ private:
     std::atomic<float> duckingReduction { 0.0f };
     expansefx::reverb::ConvolutionLoader convolution;
     expansefx::reverb::ConvolutionLevel convolutionLevel;
+    expansefx::reverb::BranchFeedback algorithmicFeedback, convolutionFeedback;
     expansefx::reverb::GlobalFx globalFx;
     void requestImpulseFromState();
     // Active routing: 0 algorithmic, 1 convolution, 2 dry, 3 hybrid.
