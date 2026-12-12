@@ -76,7 +76,11 @@ public:
         inputPeak = std::max(input, inputPeak * (1.0f - inputDecay));
         const float peak = std::max(std::abs(wet.left), std::abs(wet.right));
         wetPeak = std::max(peak, wetPeak * (1.0f - wetDecay));
-        const float threshold = std::clamp(2.0f * inputPeak, 0.035f, 0.58f);
+        // Do not reduce excitation for ordinary tails or quiet inputs.
+        // Only intervene when the *unlimited* wet tank approaches/exceeds
+        // the existing peak guard, or becomes excessive relative to loud input.
+        // Retain the static near-unity loss compensation and peak ceiling.
+        const float threshold = std::clamp(2.0f * inputPeak, 0.78f, 1.5f);
         float target = 1.0f;
         if (wetPeak > threshold)
         {

@@ -1,3 +1,19 @@
+## v1.84.4 — Factory theme gradient (2026-12-12)
+
+- Set Right gradient top / colour bar to #61666D and Right gradient bottom to #45494E. Both are exact independent RGB endpoints. Preserve all other palette roles, theme settings, saved custom palettes and DSP. Windows build and host visuals remain unverified.
+
+## v1.84.3 — Internal gain and equal-power MIX (2026-12-12)
+
+- Remove the redundant shared wet limiter so fixed 4 dB wet calibration is no longer cancelled by gain recovery. Keep the gain after existing engine/FX/Shape protection, outside feedback. Raise the algorithmic dynamic excitation threshold to 0.78–1.5; preserve static feedback-loss compensation and existing engine peak guards. Use equal-power dry/wet mixing, with original endpoints, OUT default at unity, unchanged stored parameter values and unchanged Hybrid balance. Standalone C++17 warning-as-error tests passed: 144 paired algorithmic scenarios at 44.1, 48, 96 and 192 kHz (all twelve engines; one profile each, including Cave and Strings), 10,001 equal-power checks, fixed wet calibration and retained convolution/algorithmic protection checks. Median centre-MIX increase was 3.01 dB. Nine tested wet peaks exceeded unity, with maximum 1.2362 (+1.84 dBFS); no final full-scale limiter is imposed, so reduce OUT if necessary. Windows build, actual convolution FFT, host levels and listening remain unverified.
+
+## v1.84.2 — Internal wet output calibration (2026-12-12)
+
+- Restore OUT default/reset to 0 dB; apply 4 dB internal calibration to the shared wet path after Shape and before Duck and MIX, outside feedback. Reuse stereo-linked 0.78 peak protection and 120 ms recovery. All modes benefit; loud peaks may receive less boost. Dry-only and bypass remain unchanged, as do saved parameter values, IR export and graph measurements. Standalone C++17 checks at four sample rates passed: 400,000 shared stereo peak cases and 800,000 existing convolution/FX stereo equality comparisons; gain, linked recovery and non-finite handling checked. Windows build and host listening remain unverified.
+
+## v1.84.1 — Default output level (2026-12-12)
+
+- Raise the OUT factory default and Init reset to 4 dB (approximately 1.585x linear gain). Retain unity at 0 dB, existing saved output settings, range, centre detent, smoothing and all reverb DSP. Allow sufficient output headroom. Windows build and host listening remain unverified.
+
 ## v1.84.0 — Sequencer wheel direction correction (2026-12-12)
 
 - Correct Unipolar - step scrolling so up moves the visible bar edge up and down moves it down, consistent with Unipolar + and Bipolar. Preserve Shift fine adjustment, stored step format, all other controls and DSP. Host interaction verification outstanding.

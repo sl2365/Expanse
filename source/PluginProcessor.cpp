@@ -1749,6 +1749,9 @@ void ExpanseAudioProcessor::processBlock(
         if (bypass < 1.0f)
         {
             wetShape.apply(dryL, dryR, wetL, wetR);
+            // Fixed playback calibration after all existing wet protection.
+            // Outside both feedback loops; no second limiter to cancel the boost.
+            expansefx::reverb::calibrateWetPlayback(wetL, wetR);
             if (duckAvailable && wetDucking.needsProcessing())
             {
                 // External without an active bus is silence, not an internal
@@ -1763,8 +1766,9 @@ void ExpanseAudioProcessor::processBlock(
         if (gateMode == 1) { wetL *= gate; wetR *= gate; }
         const float mix = mixValue.getNextValue();
         const float gain = outputGainValue.getNextValue();
-        float processedL = gain * (dryL * (1.0f - mix) + wetL * mix);
-        float processedR = gain * (dryR * (1.0f - mix) + wetR * mix);
+        const auto mixGains = expansefx::reverb::equalPowerMix(mix);
+        float processedL = gain * (dryL * mixGains.dry + wetL * mixGains.wet);
+        float processedR = gain * (dryR * mixGains.dry + wetR * mixGains.wet);
         if (gateMode == 2) { processedL *= gate; processedR *= gate; }
         left[sample] = sanitiseSample(processedL + (dryL - processedL) * bypass, 64.0f);
         if (right != nullptr) right[sample] = sanitiseSample(processedR + (dryR - processedR) * bypass, 64.0f);

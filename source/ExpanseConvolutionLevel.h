@@ -35,4 +35,19 @@ private:
     double gain = wetGain, recovery = 0.0;
 };
 using ConvolutionLevel = WetLevel<true>;
+// Final wet playback gain is deliberately outside the feedback and peak guards.
+// Preserve headroom rather than silently cancel the calibration with a limiter.
+inline constexpr float wetPlaybackGain = 1.584893192f; // 4 dB
+inline void calibrateWetPlayback(float& left, float& right) noexcept
+{
+    left = std::isfinite(left) ? left * wetPlaybackGain : 0.0f;
+    right = std::isfinite(right) ? right * wetPlaybackGain : 0.0f;
+}
+struct MixGains { float dry, wet; };
+inline MixGains equalPowerMix(float mix) noexcept
+{
+    mix = std::clamp(mix, 0.0f, 1.0f);
+    // Constant power for uncorrelated dry/wet audio; exact unity at endpoints.
+    return {std::sqrt(1.0f - mix), std::sqrt(mix)};
+}
 }
