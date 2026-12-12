@@ -98,7 +98,11 @@ public:
     void cancelMidiLearn();
     void clearMidiLearn(const juce::String& id);
     int getMidiLearnCC(const juce::String& id) const;
-    juce::String getArmedMidiLearn() const { return midiArmedId; }
+    juce::String getArmedMidiLearn() const
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        return midiArmedId;
+    }
     juce::AudioProcessorValueTreeState parameters;
     static juce::AudioProcessorValueTreeState::ParameterLayout
         createParameterLayout();
@@ -140,7 +144,15 @@ private:
     static_assert(std::atomic<int>::is_always_lock_free, "MIDI capture must be lock-free");
     std::array<std::atomic<int>, midiCCCount> midiFirstValue {};
     std::array<std::uint64_t, midiCCCount> midiConsumed {};
+    // Mapping state is per processor instance, never shared on disk. Host state
+    // callbacks can run outside the message thread; capture never takes this lock.
+    mutable juce::CriticalSection midiStateLock;
     std::array<juce::String, midiCCCount> midiMapping {};
+    // The audio producer acknowledges a restore before publishing fresh CCs.
+    // Old pending events must not reach newly restored assignments.
+    std::atomic<unsigned int> midiCaptureGeneration { 0 };
+    std::atomic<unsigned int> midiCaptureAcknowledged { 0 };
+    static_assert(std::atomic<unsigned int>::is_always_lock_free, "MIDI capture must be lock-free");
     std::atomic<std::uint64_t> midiLatest { 0 };
     std::atomic<bool> midiCaptureEnabled { false };
     std::uint64_t midiSerial = 0; // Audio thread only.
@@ -150,8 +162,9 @@ private:
     void captureMidiCC(const juce::MidiBuffer&) noexcept;
     void timerCallback() override;
     void updateMidiCapture();
-    void loadMidiMappings();
-    void saveMidiMappings() const;
+    void writeMidiMappingsToState(juce::ValueTree&) const;
+    void restoreMidiMappingsFromState(juce::ValueTree&);
+    void notifyMidiMappingChanged();
     static constexpr int stateSchemaVersion = 51;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;

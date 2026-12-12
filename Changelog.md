@@ -1,3 +1,44 @@
+## v1.84.0 — Sequencer wheel direction correction (2026-12-12)
+
+- Correct Unipolar - step scrolling so up moves the visible bar edge up and down moves it down, consistent with Unipolar + and Bipolar. Preserve Shift fine adjustment, stored step format, all other controls and DSP. Host interaction verification outstanding.
+
+## v1.83.14 — DEPTH/OFFSET one-pixel alignment correction (2026-12-12)
+
+- Lower both DEPTH and OFFSET headings and rotaries by 1 design pixel. Preserve dimensions, 68 px spacing and all other behaviour. Host visual verification outstanding.
+
+## v1.83.13 — DEPTH/OFFSET optical alignment (2026-12-12)
+
+- Raise both sequencer DEPTH and OFFSET headings and rotaries by 2 design pixels to improve alignment with ON. Preserve 68 px row spacing, control sizes and all other layout and behaviour. Windows/host visual verification outstanding.
+
+## v1.83.12 — Sequencer depth, alignment and MIDI cursor (2026-12-12)
+
+- Positive DEPTH interpolates every step toward its full-scale endpoint, including zero steps, without changing stored steps. Zero and negative behaviour is retained; existing positive settings intentionally change.
+- Align DEPTH and OFFSET 6 px lower with the sequencer ON label, keeping their spacing.
+- Resolve the MIDI Learn cursor dynamically using the actual target outline and refresh it when targets change; preserve assignment and click behaviour.
+- Use the identical shared Template preset/header layout helper, including the preset-browser MIX slot. Use Template native painting for non-draggable top-bar captions. No changes to other header controls or existing preset-panel bounds.
+- Windows build and host UI verification outstanding.
+
+## v1.83.11 — Shared interface, per-instance MIDI and depth expansion (2026-12-12)
+
+- Positive sequencer DEPTH now smoothly expands intermediate magnitudes even with full-range waveforms, without rewriting step values. Centre and negative settings preserve existing arithmetic. Existing positive DEPTH settings intentionally change their modulation shape.
+- Match Template v0.1.52 preset/header geometry, top-bar knob radius, 24 px bypass circle and hit test, 0% centre readouts and MIDI Learn hover cursor. Port host-instance-only MIDI maps, ignore global INI, and preserve Expanse Freeze expiry polling. Existing browser panel and SEQ geometry already match.
+- Windows compilation and actual host interactions remain unverified.
+
+## v1.83.10 — Sequencer Depth/Offset readouts (2026-12-11)
+
+- Display DEPTH and OFFSET as signed percentages with exactly one decimal place, including during Shift fine adjustment. Match GUI and host parameter formatting; no explicit positive sign. Widen the text area while retaining rotary size and centre. Existing parameter IDs, resolution, Shift gestures, DSP and presets remain unchanged. Source and ZIP checks only; Windows build and visual confirmation outstanding.
+
+## v1.83.9 — Shared precision controls and header alignment (2026-12-11)
+
+- Add Shift+drag and Shift+scroll precision to plugin rotaries, sequence steps and individual target depths, with one-fifth sensitivity and unchanged parameter resolution. Latch drag precision at mouse-down; retain ordinary editing, saved resets and native host gestures.
+- Move THEME and browser MIX 10 px right; BYPASS and version 5 px right. Trim the centred header knob label margins to avoid overlap.
+- Use the shared CMake 4.5.1 executable. Retain JUCE and the existing build workflow.
+- Existing sequencer interface, ONCE, MIDI Learn, DSP, automation mappings and presets unchanged. Windows build and host checks outstanding.
+
+## v1.83.8 — Bipolar value formatting (2026-12-11)
+
+- Remove explicit plus signs from positive bipolar knob readouts, retaining negative signs, precision, units and existing input parsing. No parameter, DSP, layout or preset changes. Source comparison and ZIP checks only; Windows build and visual confirmation remain outstanding.
+
 ## v1.83.7 — Independent branch feedback (2026-12-10)
 
 - Add independent Algorithmic and Convolution FDBK controls below HYBRID, 0–100%, default 0%. Each branch recirculates its own wet signal via a 40 ms return, smoothed gain and stereo-linked bounded return before global processing. Convolution crossfades share the same return; no kernel rebuild is required. Inactive branches reset their return history. Append parameters and sequencer targets 53–54; preserve previous stored IDs and schema 51. Missing feedback controls default to zero. Graphs and export exclude live feedback. Normalised target-selector automation may need adjustment. Resources excluded.

@@ -98,7 +98,6 @@ ExpanseAudioProcessor::ExpanseAudioProcessor()
     getImpulseDirectory().createDirectory();
     for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
     for (auto& first : midiFirstValue) first.store(0, std::memory_order_relaxed);
-    loadMidiMappings();
     parameters.addParameterListener(expansefx::reverb::freezeId, this);
     updateMidiCapture();
 }
@@ -331,35 +330,67 @@ void ExpanseAudioProcessor::dispatchMidiValue(const juce::String& id, int value)
     }
 }
 
-void ExpanseAudioProcessor::loadMidiMappings()
+void ExpanseAudioProcessor::writeMidiMappingsToState(juce::ValueTree& state) const
 {
-    const auto file = getSettingsDirectory().getChildFile("MidiLearn.ini");
-    juce::StringArray lines;
-    lines.addLines(file.loadFileAsString());
-    for (const auto& line : lines)
+    const juce::ScopedLock lock(midiStateLock);
+    // Only the DAW state copy receives this child; it never enters APVTS.
+    juce::ValueTree mappings { "MidiLearnMappings" };
+    for (int cc = 0; cc < midiCCCount; ++cc)
     {
-        const auto id = line.upToFirstOccurrenceOf("=", false, false).trim();
-        const auto ccText = line.fromFirstOccurrenceOf("=", false, false).trim();
-        if (id.isEmpty() || ccText.isEmpty() || !ccText.containsOnly("0123456789")
-            || !isMidiLearnTarget(id)) continue;
-        const int cc = ccText.getIntValue();
-        if (cc < 0 || cc >= midiCCCount) continue;
-        for (auto& mapped : midiMapping) if (mapped == id) mapped.clear();
-        midiMapping[static_cast<std::size_t>(cc)] = id;
+        const auto& id = midiMapping[static_cast<std::size_t>(cc)];
+        if (id.isEmpty()) continue;
+        juce::ValueTree entry { "Mapping" };
+        entry.setProperty("cc", cc, nullptr);
+        entry.setProperty("target", id, nullptr);
+        mappings.appendChild(entry, nullptr);
     }
+    state.appendChild(mappings, nullptr);
 }
 
-void ExpanseAudioProcessor::saveMidiMappings() const
+void ExpanseAudioProcessor::restoreMidiMappingsFromState(juce::ValueTree& state)
 {
-    juce::String text = "[MidiLearn]\n";
-    for (int cc = 0; cc < midiCCCount; ++cc)
-        if (midiMapping[static_cast<std::size_t>(cc)].isNotEmpty())
-            text += midiMapping[static_cast<std::size_t>(cc)] + "=" + juce::String(cc) + "\n";
-    getSettingsDirectory().getChildFile("MidiLearn.ini").replaceWithText(text);
+    const juce::ScopedLock lock(midiStateLock);
+    const auto mappings = state.getChildWithName("MidiLearnMappings");
+    // Replace, never merge. A project saved before this feature has no map.
+    midiMapping.fill(juce::String());
+    if (mappings.isValid())
+    {
+        for (int i = 0; i < mappings.getNumChildren(); ++i)
+        {
+            const auto entry = mappings.getChild(i);
+            if (!entry.hasType("Mapping")) continue;
+            const auto id = entry.getProperty("target").toString();
+            const auto ccText = entry.getProperty("cc").toString();
+            if (id.isEmpty() || !isMidiLearnTarget(id) || ccText.isEmpty()
+                || ccText.length() > 3 || !ccText.containsOnly("0123456789")) continue;
+            const int cc = ccText.getIntValue();
+            if (cc < 0 || cc >= midiCCCount) continue;
+            for (auto& mapped : midiMapping) if (mapped == id) mapped.clear();
+            midiMapping[static_cast<std::size_t>(cc)] = id;
+        }
+    }
+    // Strip all instance-only children before replacing the parameter tree.
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (state.getChild(i).hasType("MidiLearnMappings"))
+            state.removeChild(i, nullptr);
+    midiArmedId.clear();
+    midiArmAfter = 0;
+    midiLastDrained = 0;
+    midiConsumed.fill(0);
+    midiCaptureGeneration.fetch_add(1, std::memory_order_release);
+    updateMidiCapture();
+}
+
+void ExpanseAudioProcessor::notifyMidiMappingChanged()
+{
+    // Mapping edits are non-parameter project changes, even when the learned
+    // control value itself does not change. Let the host mark its state dirty.
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
 int ExpanseAudioProcessor::getMidiLearnCC(const juce::String& id) const
 {
+    const juce::ScopedLock lock(midiStateLock);
     if (id.isEmpty()) return -1;
     for (int cc = 0; cc < midiCCCount; ++cc)
         if (midiMapping[static_cast<std::size_t>(cc)] == id) return cc;
@@ -378,6 +409,7 @@ void ExpanseAudioProcessor::updateMidiCapture()
 
 void ExpanseAudioProcessor::armMidiLearn(const juce::String& id)
 {
+    const juce::ScopedLock lock(midiStateLock);
     if (!isMidiLearnTarget(id)) return;
     midiArmAfter = midiLatest.load(std::memory_order_acquire) >> 14;
     midiArmedId = id;
@@ -386,25 +418,41 @@ void ExpanseAudioProcessor::armMidiLearn(const juce::String& id)
 
 void ExpanseAudioProcessor::cancelMidiLearn()
 {
+    const juce::ScopedLock lock(midiStateLock);
     midiArmedId.clear();
     updateMidiCapture();
 }
 
 void ExpanseAudioProcessor::clearMidiLearn(const juce::String& id)
 {
-    if (midiArmedId == id) midiArmedId.clear();
-    const int cc = getMidiLearnCC(id);
-    if (cc >= 0)
+    bool changed = false;
     {
-        midiMapping[static_cast<std::size_t>(cc)].clear();
-        saveMidiMappings();
+        const juce::ScopedLock lock(midiStateLock);
+        if (midiArmedId == id) midiArmedId.clear();
+        const int cc = getMidiLearnCC(id);
+        if (cc >= 0)
+        {
+            midiMapping[static_cast<std::size_t>(cc)].clear();
+            changed = true;
+        }
+        updateMidiCapture();
     }
-    updateMidiCapture();
+    if (changed) notifyMidiMappingChanged();
 }
 
 void ExpanseAudioProcessor::captureMidiCC(const juce::MidiBuffer& midi) noexcept
 {
     if (!midiCaptureEnabled.load(std::memory_order_acquire)) return;
+    const auto generation = midiCaptureGeneration.load(std::memory_order_acquire);
+    if (midiCaptureAcknowledged.load(std::memory_order_relaxed) != generation)
+    {
+        // Only the producer resets its own mailboxes. Preserve the monotonic
+        // serial so arming during a state restore also remains well defined.
+        for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
+        for (auto& first : midiFirstValue) first.store(0, std::memory_order_relaxed);
+        midiLatest.store(0, std::memory_order_relaxed);
+        midiCaptureAcknowledged.store(generation, std::memory_order_release);
+    }
     for (const auto event : midi)
     {
         if (event.numBytes != 3 || (event.data[0] & 0xf0) != 0xb0) continue;
@@ -428,55 +476,61 @@ void ExpanseAudioProcessor::timerCallback()
         && !freezeResetRequested.load(std::memory_order_acquire) && load(raw.wetFreeze) >= 0.5f)
         if (auto* parameter = parameters.getParameter(expansefx::reverb::freezeId))
             parameter->setValueNotifyingHost(0.0f);
-    const auto latest = midiLatest.load(std::memory_order_acquire);
-    if (latest == midiLastDrained) return;
-    midiLastDrained = latest;
-    if (midiArmedId.isNotEmpty() && (latest >> 14) > midiArmAfter)
+    bool mappingChanged = false;
     {
-        const auto cc = static_cast<std::size_t>((latest >> 7) & 0x7f);
-        if (cc < midiMapping.size())
+        const juce::ScopedLock lock(midiStateLock);
+        if (midiCaptureAcknowledged.load(std::memory_order_acquire)
+            != midiCaptureGeneration.load(std::memory_order_acquire)) return;
+        const auto latest = midiLatest.load(std::memory_order_acquire);
+        if (latest == midiLastDrained) return;
+        midiLastDrained = latest;
+        if (midiArmedId.isNotEmpty() && (latest >> 14) > midiArmAfter)
         {
-            for (std::size_t i = 0; i < midiMapping.size(); ++i)
+            const auto cc = static_cast<std::size_t>((latest >> 7) & 0x7f);
+            if (cc < midiMapping.size())
             {
-                if (midiMapping[i] != midiArmedId) continue;
-                midiMapping[i].clear();
+                for (std::size_t i = 0; i < midiMapping.size(); ++i)
+                {
+                    if (midiMapping[i] != midiArmedId) continue;
+                    midiMapping[i].clear();
+                }
+                mappingChanged = true;
+                midiMapping[cc] = midiArmedId;
+                midiArmedId.clear();
+                // The learning gesture sets the starting position without moving
+                // the pattern. Subsequent messages use their exact signed change.
+                if (isSequencerNudge(midiMapping[cc]))
+                    midiConsumed[cc] = latest;
+                else
+                    // Preserve the existing behaviour for absolute controls.
+                    dispatchMidiValue(midiMapping[cc], static_cast<int>(latest & 0x7f));
             }
-            midiMapping[cc] = midiArmedId;
-            midiArmedId.clear();
-            saveMidiMappings();
-            // The learning gesture sets the starting position without moving
-            // the pattern. Subsequent messages use their exact signed change.
-            if (isSequencerNudge(midiMapping[cc]))
-                midiConsumed[cc] = latest;
-            else
-                // Preserve the existing behaviour for absolute controls.
-                dispatchMidiValue(midiMapping[cc], static_cast<int>(latest & 0x7f));
         }
-    }
-    for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
-    {
-        const auto event = midiIncoming[cc].load(std::memory_order_acquire);
-        const auto previous = midiConsumed[cc];
-        if (event == previous) continue;
-        midiConsumed[cc] = event;
-        if (isSequencerNudge(midiMapping[cc]))
+        for (std::size_t cc = 0; cc < midiIncoming.size(); ++cc)
         {
-            // Absolute differences telescope: intermediate positions can be
-            // coalesced without losing any net circular displacement.
-            const int before = previous == 0
-                ? midiFirstValue[cc].load(std::memory_order_relaxed)
-                : static_cast<int>(previous & 0x7f);
-            const int shift = dca::interfaceState::absoluteNudgeDelta(
-                before, static_cast<int>(event & 0x7f));
-            if (shift != 0)
-                nudgeSequencerPattern(midiMapping[cc] == "sequencerGateNudge", shift);
-            continue;
+            const auto event = midiIncoming[cc].load(std::memory_order_acquire);
+            const auto previous = midiConsumed[cc];
+            if (event == previous) continue;
+            midiConsumed[cc] = event;
+            if (isSequencerNudge(midiMapping[cc]))
+            {
+                // Absolute differences telescope: intermediate positions can be
+                // coalesced without losing any net circular displacement.
+                const int before = previous == 0
+                    ? midiFirstValue[cc].load(std::memory_order_relaxed)
+                    : static_cast<int>(previous & 0x7f);
+                const int shift = dca::interfaceState::absoluteNudgeDelta(
+                    before, static_cast<int>(event & 0x7f));
+                if (shift != 0)
+                    nudgeSequencerPattern(midiMapping[cc] == "sequencerGateNudge", shift);
+                continue;
+            }
+            if (midiMapping[cc].isEmpty()) continue;
+            dispatchMidiValue(midiMapping[cc], static_cast<int>(event & 0x7f));
         }
-        if (midiMapping[cc].isEmpty()) continue;
-        dispatchMidiValue(midiMapping[cc], static_cast<int>(event & 0x7f));
     }
+    if (mappingChanged) notifyMidiMappingChanged();
 }
-
 juce::File ExpanseAudioProcessor::getDataDirectory()
 {
 #if JUCE_WINDOWS
@@ -649,6 +703,18 @@ ExpanseAudioProcessor::createParameterLayout()
         {
             return text.getFloatValue() * 0.01f;
         });
+    const auto sequencerDepthOffsetAttributes = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction([](float value, int)
+        {
+            const auto percent = value * 100.0f;
+            return std::abs(percent) < 0.05f
+                ? juce::String("0%")
+                : juce::String(percent, 1) + "%";
+        })
+        .withValueFromStringFunction([](const juce::String& text)
+        {
+            return text.getFloatValue() * 0.01f;
+        });
     auto outputRange = juce::NormalisableRange<float>(-24.0f, 12.0f, 0.1f);
     outputRange.setSkewForCentre(0.0f);
 
@@ -757,10 +823,12 @@ ExpanseAudioProcessor::createParameterLayout()
         targetDepthAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerPeak", 1), "Sequencer Depth",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        sequencerDepthOffsetAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerMove", 1), "Sequencer Offset",
-        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f));
+        juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), 0.0f,
+        sequencerDepthOffsetAttributes));
     layout.push_back(std::make_unique<APF>(
         juce::ParameterID("sequencerHue", 1), "Sequencer Hue",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.5f));
@@ -1816,10 +1884,12 @@ void ExpanseAudioProcessor::processBlock(
 
 void ExpanseAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
+    const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.setProperty("instanceZoom", getInstanceZoom(), nullptr);
     state.setProperty("sequencerColourLocked", isSequencerColourLocked(), nullptr);
+    writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
 }
@@ -1834,6 +1904,8 @@ void ExpanseAudioProcessor::setStateInformation(const void* data, int size)
         != stateSchemaVersion || !state.hasProperty(expansefx::reverb::irPathProperty)
         || !state.hasProperty(expansefx::reverb::irPathBProperty))
         return;
+    const juce::ScopedLock lock(midiStateLock);
+    restoreMidiMappingsFromState(state);
     ensureAdditiveDefaults(state);
     setInstanceZoom(static_cast<int>(state.getProperty("instanceZoom", getInstanceZoom())));
     const bool savedLock = static_cast<bool>(state.getProperty("sequencerColourLocked", false));

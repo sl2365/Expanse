@@ -40,7 +40,7 @@ inline constexpr std::array<ParameterSpec, 26> parameters {{
     { "reverbDensity", "Density", "DENS", "Concentration of reflections in the tail.", "%", 0.0f, 100.0f, 0.1f, 75.0f, 50.0f, 1 },
     { "reverbDamping", "Damping", "DAMP", "Amount of high-frequency absorption during decay.", "%", 0.0f, 100.0f, 0.1f, 0.0f, 50.0f, 1 },
     { "reverbWidth", "Width", "WIDTH", "Stereo spread of the reverberant signal.", "%", 0.0f, 200.0f, 0.1f, 100.0f, 100.0f, 1 },
-    { "reverbBalance", "Early / Late", "ELY/LT", "Balance between early reflections and the late tail; -100% early, 0% balanced, +100% late.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
+    { "reverbBalance", "Early / Late", "ELY/LT", "Balance between early reflections and the late tail; -100% early, 0% balanced, 100% late.", "%", 0.0f, 100.0f, 0.1f, 50.0f, 50.0f, 1 },
     { "reverbLowCut", "Low Cut", "LO CUT", "Remove low frequencies from the algorithmic wet signal; 20 Hz is off.", "Hz", 20.0f, 2000.0f, 1.0f, 20.0f, 200.0f, 0 },
     { "reverbHighCut", "High Cut", "HI CUT", "Remove high frequencies from the algorithmic wet signal; 20000 Hz is off.", "Hz", 1000.0f, 20000.0f, 1.0f, 20000.0f, 6000.0f, 0 },
     { "reverbModRate", "Modulation Rate", "MD RTE", "Speed of the algorithmic wet modulation.", "Hz", 0.05f, 5.0f, 0.01f, 0.35f, 0.7f, 2 },
