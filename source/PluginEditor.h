@@ -222,6 +222,10 @@ private:
         void setThemePalette(const expanseTheme::Palette& palette);
         const expanseTheme::Palette& getThemePalette() const noexcept override { return *componentPalette; }
         juce::Label* createSliderTextBox(juce::Slider&) override;
+        void drawLabel(juce::Graphics&, juce::Label&) override;
+        void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+        void positionComboBoxText(juce::ComboBox&, juce::Label&) override;
+        void drawComboBoxTextWhenNothingSelected(juce::Graphics&, juce::ComboBox&, juce::Label&) override;
         juce::Font getPopupMenuFont() override;
         void getIdealPopupMenuSectionHeaderSizeWithOptions(const juce::String&, int, int&, int&, const juce::PopupMenu::Options&) override;
         juce::Font getComboBoxFont(juce::ComboBox&) override;
@@ -473,7 +477,8 @@ private:
     juce::ToggleButton sequencerButton { "SEQ" };
     juce::ToggleButton sequencerPowerButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sequencerPowerAttachment;
-    std::unique_ptr<SequencerPanel> sequencerPanel;
+    std::array<std::unique_ptr<SequencerPanel>, expansefx::sequencer::bankCount> sequencerPanels;
+    SequencerPanel* sequencerPanel = nullptr;
     std::unique_ptr<MidiLearnOverlay> midiLearnOverlay;
     void setMidiLearnOpen(bool);
     std::unique_ptr<FolderTreeItem> presetFolderRoot;

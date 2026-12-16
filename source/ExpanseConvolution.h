@@ -15,6 +15,7 @@
 #include <fstream>
 #include "ExpanseIrImport.h"
 #include <vector>
+#include <array>
 
 namespace expansefx::reverb
 {
@@ -33,7 +34,7 @@ public:
             : dsp(juce::dsp::Convolution::NonUniform { head }), wet(2, block), gate(static_cast<std::size_t>(block)), ticket(id) {}
         juce::dsp::Convolution dsp;
         juce::AudioBuffer<float> wet;
-        std::vector<float> gate;
+        std::vector<std::array<float, 3>> gate;
         std::uint64_t ticket;
         float durationSeconds = 0.0f;
     };

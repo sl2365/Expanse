@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Expanse VERSION 1.84.4 LANGUAGES C CXX)
+project(Expanse VERSION 1.85.1 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -25,12 +25,12 @@ juce_add_plugin(Expanse
     PRODUCT_NAME "Expanse")
 
 set(ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/logo.png")
-set(BACKGROUND_FILE "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
-if(EXISTS "${BACKGROUND_FILE}")
-    list(APPEND ARTWORK_SOURCES "${BACKGROUND_FILE}")
-    target_compile_definitions(Expanse PRIVATE DCA_HAS_BACKGROUND=1)
-else()
-    target_compile_definitions(Expanse PRIVATE DCA_HAS_BACKGROUND=0)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.png")
+    list(APPEND ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.png")
+    target_compile_definitions(Expanse PRIVATE DCA_HAS_BACKGROUND_PNG=1)
+elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
+    list(APPEND ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
+    target_compile_definitions(Expanse PRIVATE DCA_HAS_BACKGROUND_JPG=1)
 endif()
 juce_add_binary_data(ExpanseResources SOURCES ${ARTWORK_SOURCES})
 
@@ -38,8 +38,8 @@ juce_generate_juce_header(Expanse)
 target_sources(Expanse PRIVATE
     PluginProcessor.cpp PluginProcessor.h ExpanseReverbParameters.h ExpanseRoom.h ExpanseHall.h ExpanseChamber.h ExpansePlate.h ExpanseAmbience.h ExpanseVintage.h ExpanseSpring.h ExpanseWetShape.h ExpanseDucking.h ExpanseWetFreeze.h ExpanseShimmer.h ExpanseCloud.h ExpanseGranular.h ExpanseResonator.h ExpanseDesigner.h ExpanseAlgorithmic.h ExpanseAlgorithmicTone.h ExpanseAlgorithmicModulation.h ExpanseRoomResponse.h ExpanseBackgroundWork.h ExpanseConvolution.h ExpanseConvolutionHandoff.h ExpanseConvolutionWorkBudget.h ExpanseConvolutionLevel.h ExpanseBranchFeedback.h ExpanseIrImport.h ExpanseIrWaveform.h ExpanseIrDecay.h ExpanseIrExport.h ExpanseIrShape.h ExpanseIrTransform.h ExpanseIrTone.h ExpanseIrMod.h ExpanseLiveChorus.h ExpanseLiveCharacter.h ExpanseGlobalFx.h
     PluginEditor.cpp PluginEditor.h MidiLearnIcon.h InterfaceStateLogic.h SharedHeaderLayout.h
-    ThemePalette.h ComponentThemeEditor.h
-    ExpanseSequencer.h)
+    ThemePalette.h ThemeBackdrop.h ComponentThemeEditor.h
+    PresetStateCompatibility.h SequencerTargetOwnership.h ExpanseSequencer.h)
 target_compile_features(Expanse PRIVATE cxx_std_17)
 target_compile_definitions(Expanse PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(Expanse PRIVATE juce::juce_audio_utils juce::juce_dsp ExpanseResources

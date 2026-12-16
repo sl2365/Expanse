@@ -22,10 +22,10 @@
 - Twelve reverb types: Ambience, Chamber, Cloud, Designer, Granular, Hall, Plate, Resonator, Room, Shimmer, Spring and Vintage, with 48 SPACE profiles across eleven types.
 - Reverb Designer with six independent geometry, reflection and feedback controls.
 - Convolution using measured impulse responses or ordinary WAV files (multichannel files are folded to stereo), with dual IR blending, non-destructive editing and WAV export.
-- Hybrid mode combining algorithmic and convolution reverb, with adjustable wet balance.
+- Hybrid mode combining algorithmic and convolution reverb, with adjustable wet balance and separate feedback controls for each engine.
 - Wet-signal envelope shaping, Freeze, ducking, modulation and tone controls.
 - Measured decay and original/edited IR waveform displays.
-- 32-step parameter sequencer with 16 modulation targets, independent gate sequencing and MIDI Learn.
+- Three independent 32-step sequencers with 16 target slots each, a shared independent Gate and per-instance MIDI Learn.
 - Portable preset, sequence, IR and theme management, a separate bank of 54 factory presets, customisable colours and GUI zoom from 75% to 300%.
 
 Credits: Many thanks to Artvera for the logo and background graphics.
@@ -340,14 +340,14 @@ MIX at -100% gives the dry path (with OUT and applicable output gate); 100% give
 
 The complete sequencer supports:
 
-- 32 steps and 16 drag-and-drop target slots, with individual enable and depth.
+- Three simultaneous 32-step banks, each with 16 drag-and-drop targets and separate timing, waveform, Depth and Phase. SEQ 1 and the master are on at Init; SEQ 2/3 are off. Each bank starts with Sine.
 - Host Sync or MIDI triggering; Bounce, Loop, Once, Played, Random and Reverse directions.
 - Unipolar +, Bipolar and Unipolar - movement; Start/End, linked range, Attack, Release, Depth and Offset.
-- Generated waveforms, saved user sequences, colour adjustments and animated controls. Scroll WAVEFORM or USER to step through adjacent shapes or saved sequences. All dropdowns use the shared stepped wheel handler. The current choice remains selected; choose another item before reapplying the previous choice.
-- Off, Short, Long and Rest gate states, independent gate lengths, nudging and randomisation.
+- Generated waveforms, saved user sequences, global theme colours and animated controls. Scroll WAVEFORM or USER to step through adjacent shapes or saved sequences. All dropdowns use the shared stepped wheel handler. The current choice remains selected; choose another item before reapplying the previous choice.
+- One shared Gate row with Off, Short, Long and Rest step states, SHORT/LONG lengths, GT ATT/GT REL, nudging and randomisation. Gate runs with every SEQ bank and the master off; SEQ 1 supplies its clock.
 - Gate routing: Input, Effect, Output or Off, selected using the four orange radio buttons.
 
-Drag an eligible parameter label to a target slot to assign it. Global CHORUS, RATE, DEPTH, DRIVE, BITS and LO-FI can be assigned to sequencer targets and are modulated in all engine modes. Assignments remain saved. Sequencer values do not write to IR parameters or trigger kernel preparation. The remaining IR editing controls (including WIDTH, filters, EQ, PITCH, STRETCH, LENGTH and BLEND) are not sequencer targets. User sequences use the `.expanseseq` extension; presets use `.expansepreset`.
+Drag an eligible parameter label to a target slot to assign it. A parameter can belong to only one slot among all three banks; Move transfers an existing assignment and Keep leaves it in place. Target Depth and Phase dials set amount and phase (0–360°) independently. Global CHORUS, RATE, DEPTH, DRIVE, BITS and LO-FI can be assigned to sequencer targets and are modulated in all engine modes. Assignments remain saved. Sequencer values do not write to IR parameters or trigger kernel preparation. The remaining IR editing controls (including WIDTH, filters, EQ, PITCH, STRETCH, LENGTH and BLEND) are not sequencer targets. User sequences use the `.expanseseq` extension; presets use `.expansepreset`.
 
 #### Sequencer controls
 
@@ -357,7 +357,7 @@ Scroll over a sequence step to adjust its value: scroll up moves the visible bar
 
 Negative DEPTH contracts every step toward neutral; positive DEPTH moves every step linearly toward full scale, including steps at zero. At 100% DEPTH with OFFSET at 0%, both unipolar modes reach full magnitude; bipolar steps retain their original sign (an exactly neutral step moves positive). Return DEPTH to 0% to recover the original shape; stored steps are never rewritten.
 
-The small green LED to the left of the SEQ text controls sequencer power independently of opening the panel; HOST SYNC is orange. ONCE starts at a MIDI note-on and plays the selected range once, then restores the unmodulated values and releases Gate. Parameter modulation is evaluated per audio block; Gate uses sample-level timing. Route MIDI note events to the effect in your host.
+The small green LED to the left of SEQ controls master power independently of opening the panel. Each bank selector has its own 8 px green power LED; HOST SYNC is orange. ONCE starts at a MIDI note-on and plays the selected range once, then restores the unmodulated values and releases Gate. Parameter modulation is evaluated per audio block; Gate uses sample-level timing. Route MIDI note events to the effect in your host.
 
 With HOST SYNC enabled, ONCE follows host tempo rather than transport position. MIX is displayed as -100% dry, 0% balanced and 100% wet.
 
@@ -365,9 +365,7 @@ Bipolar knob readouts show a minus sign only for negative values (for example -2
 
 ### MIDI Learn
 
-The header SEQ power LED and the expanded panel ON LED have separate MIDI Learn outlines, but both control the same sequencer power parameter and share one CC assignment. Learning or clearing either applies to both.
-
-The sequencer HUE, SAT and LUM colour knobs are excluded from MIDI Learn. Their normal adjustments, host parameters, saved values and colour lock remain available.
+The header SEQ master LED and each bank LED have separate MIDI Learn hit regions and assignments. Bank selection changes editing only; all enabled banks continue playing.
 
 MIDI Learn and existing assignments remain available when the plug-in’s own Power switch is off, as long as the host delivers MIDI CC messages. Native host bypass is separate; CCs are also captured in the bypass callback when the host invokes it. A host that suspends processing or stops forwarding MIDI while bypassed cannot be controlled by the plug-in.
 
@@ -391,7 +389,7 @@ Knob captions use compact abbreviations where necessary. The information strip s
 
   HYBRID, BLEND and ELY/LT show signed percentages but keep the same stored values, so saved presets keep their balance. Existing normalised host automation for remapped controls, SHAPE and sequencer target choices may need review.
 
-- **THEME:** 0% artwork, 50% independently selected top/bottom gradient (charcoal by default), 100% effect-colour gradient, with continuous transitions. Both surrounds use one vertical gradient, independently clipped to keep the gap visible. The main colour bar always uses the exact rightmost (100% THEME) gradient top colour. It fades from transparent at 0% to fully opaque at 50%, then fades into the matching upper gradient at 100%. The artwork is fully opaque at 0% and fully transparent at 50%. Target depth dials use the same bar colour independently of its opacity.
+- **THEME:** 0% shows the original background artwork, 50% blends it equally with the two-colour gradient, and 100% shows the gradient alone. The factory top/colour-bar colour is #61666D; the bottom is #45494E. The 7 px bar remains fully opaque at every setting unless Hide Bar is selected. Missing artwork shows the gradient. THEME and Hide Bar are saved in XML themes; target Depth/Phase arcs retain the top colour when the bar is hidden.
 
 - **Theme Editor (gear):** opens a floating colour editor immediately to the left of the existing THEME knob. Drag its title strip anywhere on the desktop; it opens centred over the plugin and stays above it while editing. Select a component from the scrollable swatch list and use the colour picker.
 
@@ -399,13 +397,11 @@ Knob captions use compact abbreviations where necessary. The information strip s
 
   Save confirms and writes the associated theme directly (or opens Save As if none has been loaded or saved). Save As chooses a new destination, confirming any overwrite. Set as Default saves the component palette for new instances. A loaded or edited palette stays with its live instance when the GUI closes, but is not part of DAW or effect-preset state.
 
-  The artwork blend THEME knob and sequencer HUE/SAT/LUM remain independent. The current XML theme format requires all 42 component colours, including separate Original IR waveform and Edited IR waveform colours. Centre gradient top and Centre gradient bottom set the exact endpoints at 50% THEME. Right gradient top / colour bar and Right gradient bottom set the exact endpoints at 100% THEME.
-
-  The former also sets the colour bar and sequencer target depth dial rings and arcs. Effect accent / popup borders remains a separate colour role for popup borders. 
+  Right gradient top / colour bar exposes a Hide Bar checkbox at the upper right. The checkbox hides only the bar; Reset all restores it. Theme XML stores all current component colours, Hide Bar and the THEME knob value. The theme remains separate from sound presets and host state.
 
 - **Power:** enable or bypass processing.
 
-- **Parameter resets:** middle-click an applicable knob or slider to restore its factory Init value; left-double-click restores the current saved preset value (Init if unavailable). This includes sequencer target depths and colour knobs. THEME is a GUI-only control and both gestures restore its 50% default.
+- **Parameter resets:** middle-click an applicable knob or slider to restore its factory Init value; left-double-click restores the current saved preset value (Init if unavailable). This includes sequencer target Depth/Phase dials. THEME is a GUI-only control and both gestures restore its 50% default.
 
 - **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets. The normal header remains visible and usable, including the engine selectors, TYPE and applicable SPACE, applicable WAV/BLEND controls and Freeze. While the preset browser is open, MIX replaces THEME in the header; closing the browser restores THEME. Mix Lock is hidden while browsing and restored to the original upper-right panel position when the browser closes.
 
@@ -420,22 +416,22 @@ Knob captions use compact abbreviations where necessary. The information strip s
 #### Shared interface controls
 
 - GUI Zoom: choose a percentage or resize the window. Only **Set as Default** changes the global `Settings/ZoomDefault.txt` preference. Host state restores each instance’s zoom independently of effect presets.
-- Sequencer colour lock: the padlock beside LUM saves and locks the current HSL as the default in `Settings/SequencerColour.xml`. Yellow overrides preset colours, grey allows them. Changing HSL away from the default unlocks; returning to it relocks. A manually unlocked matching colour stays unlocked until it is changed. DAW state saves the actual colour and lock state.
+- Sequencer 1/2/3 colours are global Theme Editor roles; they are independent of sound presets. Gate cells use the Sequencer 1 colour.
 - MIDI Learn: WAVEFORM and USER can be assigned just like other dropdowns. CC values select items across the available list; USER uses the current file list and safely ignores an empty list. Sequence actions run on the message thread even with the editor closed.
 
 
 
 ### Portable data
 
-The running plugin creates its data directory beside its VST3 file or bundle. The name is derived from the compiled product name: `Expanse_Data`. Settings, Presets, Sequences, Themes and IRs are separate subfolders. Component colour defaults are stored in `Settings/Theme.xml`; Load lists XML files recursively in `Themes`, with nested folder submenus.
+The running plugin creates a `Presets/Default/INIT.expansepreset` factory starting point when absent, without replacing an existing INIT. Choose it in the browser to reset the sound. It creates its data directory beside its VST3 file or bundle. The name is derived from the compiled product name: `Expanse_Data`. Settings, Presets, Sequences, Themes and IRs are separate subfolders. Component colour defaults are stored in `Settings/Theme.xml`; Load lists XML files recursively in `Themes`, with nested folder submenus.
 
 If the portable Settings folder cannot be created or is not writable, component themes use `%APPDATA%/Dead Channel Audio/Expanse_Data/Settings` (and its sibling Themes folder) only as a fallback. The build does not create the data directory or install the plugin. Back up the data folder with the plugin.
 
 ## Build
 
-The released VST3 does not require a build. To compile from source, use the following setup.
+The released VST3 does not require a build. This source package is v1.85.1. To compile from source, use the following setup.
 
-Place the project at `_Projects\Expanse` beside `_Projects\_Tools`. Keep the final artwork in `Resources\logo.png` (280 × 43 recommended) and `Resources\background.jpg` (910 × 470 recommended) in the project folder. The background is optional; missing or invalid artwork falls back to the surround gradient at the artwork end of THEME. Rebuild after replacing either artwork file. Source-update archives exclude Resources to preserve local artwork.
+Place the project at `_Projects\Expanse` beside `_Projects\_Tools`. Keep the final artwork in `Resources\logo.png` (280 × 43 recommended) and `Resources\background.png` (preferred, 910 × 470 recommended; `background.jpg` remains a fallback) in the project folder. The background is optional; missing or invalid artwork falls back to the surround gradient at the artwork end of THEME. Rebuild after replacing either artwork file. Source-update archives exclude Resources to preserve local artwork.
 
 Save your PHI session before building. Double-click `- Build.bat`; it forcibly closes any running `PolyHostInterface.exe` instance before building, so unsaved host changes may be lost. Close other VST3 hosts normally if they are using Expanse. The script expects:
 

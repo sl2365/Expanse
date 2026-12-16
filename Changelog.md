@@ -1,3 +1,14 @@
+## v1.85.1 — Build correction (2026-12-16)
+
+- Restore the APVTS listener inheritance and Freeze parameter callback omitted in the initial v1.85.0 merge. This resolves the reported C2664 listener registration/removal errors and retains Freeze generation updates. Rename the Theme XML parse result to remove the reported C4457 warning. Windows rebuild remains to be confirmed.
+
+## v1.85.0 — Template v0.1.80 sequencer, Gate and theme (2026-12-16)
+
+- Port the exact shared three-bank 32-step sequencer and independent Gate controls, Phase/Depth target dials, exclusive target ownership, Gate envelope routes and compatible state loading from Template v0.1.80. Keep Expanse's existing 54 destination choices stable; append bank and Gate choices 55–68. Existing DSP and IR paths remain product-specific.
+- Match the Template dropdown chevrons and sequencer visual states. Replace three-stage theme blending with the shared artwork-to-two-colour gradient; keep a full-opacity outline-free bar with an independent Hide Bar checkbox. Store Hide Bar and the THEME knob setting in theme XML. Prefer `Resources/background.png` with the original JPEG as fallback.
+- Create `Presets/Default/INIT.expansepreset` from factory state when missing; never overwrite an existing INIT. Continue using the updated Expanse README layout.
+- Source integration and static checks performed; Windows/JUCE build, host visuals and audio listening remain unverified.
+
 ## v1.84.4 — Factory theme gradient (2026-12-12)
 
 - Set Right gradient top / colour bar to #61666D and Right gradient bottom to #45494E. Both are exact independent RGB endpoints. Preserve all other palette roles, theme settings, saved custom palettes and DSP. Windows build and host visuals remain unverified.
