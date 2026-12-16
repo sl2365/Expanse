@@ -1,3 +1,7 @@
+## v1.85.2 — Remember Hide Bar between sessions (2026-12-16)
+
+- Store the live Hide Bar choice in the existing portable `Settings/Settings.ini` immediately when it changes. Restore it when the editor opens, while retaining Hide Bar in saved XML themes and keeping it independent of effect presets and DAW sound state. An existing Settings.ini without HideBar leaves the loaded default theme setting intact. Windows build and PHI restart behaviour remain to be confirmed.
+
 ## v1.85.1 — Build correction (2026-12-16)
 
 - Restore the APVTS listener inheritance and Freeze parameter callback omitted in the initial v1.85.0 merge. This resolves the reported C2664 listener registration/removal errors and retains Freeze generation updates. Rename the Theme XML parse result to remove the reported C4457 warning. Windows rebuild remains to be confirmed.

@@ -397,7 +397,7 @@ Knob captions use compact abbreviations where necessary. The information strip s
 
   Save confirms and writes the associated theme directly (or opens Save As if none has been loaded or saved). Save As chooses a new destination, confirming any overwrite. Set as Default saves the component palette for new instances. A loaded or edited palette stays with its live instance when the GUI closes, but is not part of DAW or effect-preset state.
 
-  Right gradient top / colour bar exposes a Hide Bar checkbox at the upper right. The checkbox hides only the bar; Reset all restores it. Theme XML stores all current component colours, Hide Bar and the THEME knob value. The theme remains separate from sound presets and host state.
+  Right gradient top / colour bar exposes a Hide Bar checkbox at the upper right. The checkbox hides only the bar; Reset all restores it. The most recent Hide Bar choice is also remembered in `Settings/Settings.ini` between PHI sessions. Theme XML stores all current component colours, Hide Bar and the THEME knob value. The theme remains separate from sound presets and host state.
 
 - **Power:** enable or bypass processing.
 
@@ -429,7 +429,7 @@ If the portable Settings folder cannot be created or is not writable, component 
 
 ## Build
 
-The released VST3 does not require a build. This source package is v1.85.1. To compile from source, use the following setup.
+The released VST3 does not require a build. This source package is v1.85.2. To compile from source, use the following setup.
 
 Place the project at `_Projects\Expanse` beside `_Projects\_Tools`. Keep the final artwork in `Resources\logo.png` (280 × 43 recommended) and `Resources\background.png` (preferred, 910 × 470 recommended; `background.jpg` remains a fallback) in the project folder. The background is optional; missing or invalid artwork falls back to the surround gradient at the artwork end of THEME. Rebuild after replacing either artwork file. Source-update archives exclude Resources to preserve local artwork.
 

@@ -252,6 +252,7 @@ juce::Path makeStarPath(juce::Rectangle<float> bounds)
 struct InterfaceSettings
 {
     double themePercent = 50.0;
+    std::optional<bool> hideBar;
     bool sequencerOpen = false;
     bool sequencerAnimate = false;
 };
@@ -286,6 +287,8 @@ InterfaceSettings loadInterfaceSettings()
         if (key.equalsIgnoreCase("ThemePercent"))
             settings.themePercent = juce::jlimit(0.0, 100.0,
                                                   static_cast<double>(value.getFloatValue()));
+        else if (key.equalsIgnoreCase("HideBar") && (value == "0" || value == "1"))
+            settings.hideBar = value == "1";
         else if (key.equalsIgnoreCase("SequencerOpen"))
             settings.sequencerOpen = value.getIntValue() != 0;
         else if (key.equalsIgnoreCase("SequencerAnimate"))
@@ -4042,6 +4045,8 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     : AudioProcessorEditor(&p), processor(p)
 {
     const auto storedSettings = loadInterfaceSettings();
+    if (storedSettings.hideBar.has_value())
+        processor.componentPalette().hideBar = *storedSettings.hideBar;
     const auto presetsDirectory = ExpanseAudioProcessor::getPresetsDirectory();
     loadFavouritePresets();
     const auto storedPresetFile = processor.getCurrentPresetFile();
@@ -4348,7 +4353,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
 
     componentThemeEditor = std::make_unique<expanseTheme::ComponentThemeEditor>(*this,
         processor.componentPalette(), processor.componentThemeFile(), processor.componentThemeSettings(),
-        [this] { refreshComponentTheme(); },
+        [this] { refreshComponentTheme(); saveInterfaceSettings(); },
         [this](const juce::String& message) { information.setText(message, juce::dontSendNotification); },
         [this](bool visible) { componentThemeButton.setToggleState(visible, juce::dontSendNotification); });
     componentThemeButton.setName("Theme Editor");
@@ -7512,6 +7517,7 @@ void ExpanseAudioProcessorEditor::saveInterfaceSettings() const
     text << "; Expanse interface settings\r\n"
          << "[GUI]\r\n"
          << "ThemePercent=" << juce::String(themePercent, 1) << "\r\n"
+         << "HideBar=" << (processor.componentPalette().hideBar ? 1 : 0) << "\r\n"
          << "SequencerOpen=" << (sequencerOpen ? 1 : 0) << "\r\n"
          << "SequencerAnimate="
          << (sequencerPanel != nullptr && sequencerPanel->getAnimate()
