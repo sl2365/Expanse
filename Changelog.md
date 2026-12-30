@@ -1,3 +1,30 @@
+## v1.85.7 — Discrete sequencer target animation (2026-12-30)
+
+- ANIM now paints the actual sequenced Freeze and Bypass states, active INT/EXT ducking source and current Shape choice. The Power LED is inverted relative to Bypass. The visual override never changes the underlying button or dropdown values; disabling ANIM or removing modulation restores the saved display. Shape editing controls continue to follow the saved mode.
+- Confirmed that all four target values already feed the respective audio processing paths; no DSP changes. Windows build and live host visual/audio verification are pending.
+
+## v1.85.6 — Freeze toggle on press (2026-12-30)
+
+- Freeze in Toggle mode switches immediately on left mouse-down; mouse-up does not toggle it again. Momentary mode retains press/hold/release behavior. Starting a sequencer target drag restores the state from before the press.
+
+## v1.85.5 — Discrete sequencer drag sources (2026-12-30)
+
+- Make Freeze, Bypass and the INT/EXT Ducking Source controls directly draggable into the existing sequencer TARGETS area. The SHAPE and SOURCE headings show the existing `::` drag marker and provide the same gesture. Retain their click and MIDI Learn behavior; releasing a momentary Freeze hold before a drag prevents it staying latched.
+- Clarify the target panel's empty-state instruction and README. The four target entries and modulation behavior added in v1.85.4 were present but could not be assigned from these controls by dragging. Windows host gesture and build verification remain pending.
+
+## v1.85.4 — Template v0.1.86 selector, detent and Link parity (2026-12-30)
+
+- Complete older presets from immutable factory defaults when parameters, values, schema or waveform fields are missing; write the complete current state on save. Preserve verified target catalogues from schemas 51 and 52.
+- Use Template v0.1.86 centre-detent slider behavior for real signed bipolar controls and encoded MIX/balance knobs; remove the old fixed-radius catch while retaining Shift precision and legal parameter increments.
+- Append sequencer targets for Freeze, Bypass, Shape Mode and Ducking Source without renumbering previous choices. Mirror binary and choice response across positive and negative steps, and test thresholds against the visible shaped sequence before target depth.
+- Match the Template circular 18 px Link button artwork and circular hit/MIDI Learn outline. Give the compact 16 px radio rows one pixel of glow clearance above and below while preserving their centres.
+- Standalone selector, preset completion and centre-detent checks passed. Windows JUCE build and PHI visual/audio testing are pending.
+
+## v1.85.3 — Complete global theme (2026-12-16)
+
+- Match Simulant's shared theme store: all Expanse instances use one live palette, and editor changes refresh other open instances. Atomically store the complete last-used palette, THEME knob position, Hide Bar and named-theme association in `Settings/ActiveTheme.xml`; poll for changes made by another host process. Flush pending edits when an editor closes.
+- Load the active snapshot on startup, falling back to the explicit `Settings/Theme.xml` default. Named themes remain independent and are only overwritten by explicit Save. Missing colours/options in an older theme use Expanse factory values. Legacy `Settings.ini` ThemePercent/HideBar fields no longer override the active theme; the INI retains view preferences only. No DSP or sound-preset changes. Windows build and PHI multi-instance/restart verification pending.
+
 ## v1.85.2 — Remember Hide Bar between sessions (2026-12-16)
 
 - Store the live Hide Bar choice in the existing portable `Settings/Settings.ini` immediately when it changes. Restore it when the editor opens, while retaining Hide Bar in saved XML themes and keeping it independent of effect presets and DAW sound state. An existing Settings.ini without HideBar leaves the loaded default theme setting intact. Windows build and PHI restart behaviour remain to be confirmed.

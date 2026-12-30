@@ -316,7 +316,7 @@ Shared FX process the combined wet signal in Hybrid. Export renders base FX sett
 
   Host auxiliary input routing support is required. Live ducking is not part of the static response graph or exported IR.
 
-- **Freeze (snowflake icon):** global stereo wet-tail capture for Algorithmic, Convolution and Hybrid. The ice-blue snowflake indicates a hold. M (unlit) is Momentary; hold and release the button. T (lit) is Toggle; click to hold or resume. The two Freeze knobs are in the fourth column of the FX panel. **FRZ TIME** sets the maximum hold duration: INF (default) holds until released, otherwise 0.1–30 seconds with SYNC off.
+- **Freeze (snowflake icon):** global stereo wet-tail capture for Algorithmic, Convolution and Hybrid. The ice-blue snowflake indicates a hold. M (unlit) is Momentary; hold and release the button. T (lit) is Toggle; pressing the left mouse button immediately toggles the hold, and releasing it does not change the state. The two Freeze knobs are in the fourth column of the FX panel. **FRZ TIME** sets the maximum hold duration: INF (default) holds until released, otherwise 0.1–30 seconds with SYNC off.
 
   Turn on the small **SYNC** LED below FRZ TIME to choose musical note lengths from 1/32 through eight bars, or INF. Synced duration counts elapsed host-tempo beats from successful capture (not from a transport grid boundary); bar lengths follow the host time signature. If the host supplies no tempo or meter, 120 BPM and 4/4 are used. **FRZ BUF** sets the captured loop window from 20–1,000 ms (default 1,000 ms), regardless of SYNC.
 
@@ -395,9 +395,9 @@ Knob captions use compact abbreviations where necessary. The information strip s
 
   Type or paste a six-digit RGB hex code (with or without #) by clicking the full-width colour preview above the picker; complete valid values apply immediately, and incomplete or invalid text restores the current colour on Enter or focus loss. Right-click a swatch/name to Copy or Paste a colour. Reset colour / Reset all restore factory colours. Load lists shareable `.xml` themes recursively, using folder submenus.
 
-  Save confirms and writes the associated theme directly (or opens Save As if none has been loaded or saved). Save As chooses a new destination, confirming any overwrite. Set as Default saves the component palette for new instances. A loaded or edited palette stays with its live instance when the GUI closes, but is not part of DAW or effect-preset state.
+  Save confirms and writes the associated named theme directly (or opens Save As if none has been loaded or saved). Save As chooses a new destination, confirming any overwrite. Set as Default explicitly writes the default theme. Editing or loading a theme updates every open Expanse instance; it is independent of DAW and effect-preset state.
 
-  Right gradient top / colour bar exposes a Hide Bar checkbox at the upper right. The checkbox hides only the bar; Reset all restores it. The most recent Hide Bar choice is also remembered in `Settings/Settings.ini` between PHI sessions. Theme XML stores all current component colours, Hide Bar and the THEME knob value. The theme remains separate from sound presets and host state.
+  Right gradient top / colour bar exposes a Hide Bar checkbox at the upper right. The checkbox hides only the bar; Reset all restores it. All component colours, the THEME knob position, Hide Bar and the named-theme association are stored together in `Settings/ActiveTheme.xml` after changes. Restarting PHI or another host restores that complete last-used theme. Named themes and the explicit default are never automatically overwritten. Older named themes with missing colours or options use factory values rather than values from a previously selected theme.
 
 - **Power:** enable or bypass processing.
 
@@ -411,7 +411,9 @@ Knob captions use compact abbreviations where necessary. The information strip s
 
 - **Randomise:** applies to the currently displayed edit page, including when Hybrid is linked. Algorithmic randomises the eight core settings within useful ranges. Convolution randomises its existing eighteen IR/FX knobs within conservative ranges (the six FX now affect both engines); the selected WAVs, BLEND and REVERSE are retained. Allow the existing background worker to finish preparing the edited IR. Both pages leave shared SHAPE, Freeze, ducking, HYBRID balance, MIX, OUT and the sequencer unchanged.
 
-- **SEQ:** show or hide the sequencer without changing its zoom or settings.
+- **SEQ:** show or hide the sequencer without changing its zoom or settings. The circular Link button joins Start and End. Drag Freeze or Bypass directly, drag either Ducking Source button or its SOURCE heading, or drag the SHAPE heading into TARGETS. With ANIM on, the power and Freeze indicators, SHAPE dropdown and INT/EXT source LEDs show the live sequence values; disabling ANIM restores their saved display. SHAPE editing knobs continue to follow the saved choice so they remain available for editing. Freeze, Bypass, Shape Mode and Ducking Source are sequencer destinations; discrete choices mirror the visible step magnitude in all polarity modes. At full target depth, ±50% and above selects On for binary switches.
+
+- **Preset recall:** missing parameters and values in older Expanse presets use factory defaults. Saving the recalled preset writes the complete current parameter set.
 
 #### Shared interface controls
 
@@ -423,13 +425,13 @@ Knob captions use compact abbreviations where necessary. The information strip s
 
 ### Portable data
 
-The running plugin creates a `Presets/Default/INIT.expansepreset` factory starting point when absent, without replacing an existing INIT. Choose it in the browser to reset the sound. It creates its data directory beside its VST3 file or bundle. The name is derived from the compiled product name: `Expanse_Data`. Settings, Presets, Sequences, Themes and IRs are separate subfolders. Component colour defaults are stored in `Settings/Theme.xml`; Load lists XML files recursively in `Themes`, with nested folder submenus.
+The running plugin creates a `Presets/Default/INIT.expansepreset` factory starting point when absent, without replacing an existing INIT. Choose it in the browser to reset the sound. It creates its data directory beside its VST3 file or bundle. The name is derived from the compiled product name: `Expanse_Data`. Settings, Presets, Sequences, Themes and IRs are separate subfolders. `Settings/ActiveTheme.xml` stores the complete last-used global theme; `Settings/Theme.xml` is the explicit default used if no valid active snapshot exists. Load lists named XML files recursively in `Themes`, with nested folder submenus.
 
 If the portable Settings folder cannot be created or is not writable, component themes use `%APPDATA%/Dead Channel Audio/Expanse_Data/Settings` (and its sibling Themes folder) only as a fallback. The build does not create the data directory or install the plugin. Back up the data folder with the plugin.
 
 ## Build
 
-The released VST3 does not require a build. This source package is v1.85.2. To compile from source, use the following setup.
+The released VST3 does not require a build. This source package is v1.85.7. To compile from source, use the following setup.
 
 Place the project at `_Projects\Expanse` beside `_Projects\_Tools`. Keep the final artwork in `Resources\logo.png` (280 × 43 recommended) and `Resources\background.png` (preferred, 910 × 470 recommended; `background.jpg` remains a fallback) in the project folder. The background is optional; missing or invalid artwork falls back to the surround gradient at the artwork end of THEME. Rebuild after replacing either artwork file. Source-update archives exclude Resources to preserve local artwork.
 

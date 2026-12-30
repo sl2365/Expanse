@@ -12,6 +12,7 @@
 #include "ExpanseBranchFeedback.h"
 #include "ExpanseGlobalFx.h"
 #include "ThemePalette.h"
+#include "SharedThemeStore.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -44,7 +45,8 @@ public:
     // Conservative upper bound for all algorithmic settings, including pre-delay.
     double getTailLengthSeconds() const override { return (load(raw.wetFreeze) >= 0.5f || load(raw.algorithmicFeedback) > 0.0f
         || load(raw.convolutionFeedback) > 0.0f
-        || (load(masterSequencerEnabled) >= 0.5f && (isSequencerTargetAssigned(expansefx::sequencer::algorithmicFeedbackTargetChoice)
+        || (load(masterSequencerEnabled) >= 0.5f && (isSequencerTargetAssigned(expansefx::sequencer::freezeSwitchTargetChoice)
+            || isSequencerTargetAssigned(expansefx::sequencer::algorithmicFeedbackTargetChoice)
             || isSequencerTargetAssigned(expansefx::sequencer::convolutionFeedbackTargetChoice))))
         ? std::numeric_limits<double>::infinity() : 35.0; }
     expansefx::reverb::AlgorithmicSettings getRoomSettings() const noexcept;
@@ -84,9 +86,13 @@ public:
     void setInstanceZoom(int value) noexcept { instanceZoom.store(juce::jlimit(75, 300, value)); }
     void saveDefaultZoom() const;
     // Message-thread-only component palette, never serialized with host/preset state.
-    expanseTheme::Palette& componentPalette() noexcept { return componentColours; }
-    juce::File& componentThemeFile() noexcept { return associatedThemeFile; }
-    const juce::File& componentThemeSettings() const noexcept { return themeSettings; }
+    expanseTheme::Palette& componentPalette() noexcept { return sharedTheme().palette; }
+    juce::File& componentThemeFile() noexcept { return sharedTheme().association; }
+    const juce::File& componentThemeSettings() const noexcept { return sharedTheme().settings; }
+    void componentThemeChanged() { sharedTheme().changed(); }
+    void flushComponentTheme() { sharedTheme().flush(); }
+    void serviceComponentTheme(bool forcePoll=false) { sharedTheme().service(forcePoll); }
+    std::uint64_t componentThemeRevision() const noexcept { return sharedTheme().revision(); }
     bool isMidiLearnTarget(const juce::String& id) const;
     void nudgeSequencerPattern(bool gates, int displacement, int bank = 0);
     static juce::Array<juce::File> listUserSequences();
@@ -128,13 +134,12 @@ public:
     void randomiseSequencerTargets(int bank);
     void removeSequencerTarget(int bank, int slot);
     juce::Colour sequencerColour(int bank) const noexcept
-    { return expanseTheme::colour(componentColours, expanseTheme::sequencerRole(bank)); }
+    { return expanseTheme::colour(sharedTheme().palette, expanseTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
 
 private:
-    expanseTheme::Palette componentColours = expanseTheme::factoryPalette();
-    juce::File associatedThemeFile, themeSettings;
+    static expanseTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> instanceZoom { 100 };
     void initialiseInterfaceState();
     void stripInstanceProperties(juce::ValueTree&);
@@ -170,7 +175,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 52;
+    static constexpr int stateSchemaVersion = 53;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
 
@@ -262,6 +267,8 @@ private:
     expansefx::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, expansefx::sequencer::targets.size()>
         sequencerTargetParameters {};
+    std::array<int, expansefx::sequencer::targets.size()>
+        sequencerSelectorChoiceCounts {};
     mutable std::array<std::atomic<float>, expansefx::sequencer::targets.size()>
         sequencerAnimatedNormalised {};
 

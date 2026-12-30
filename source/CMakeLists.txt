@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Expanse VERSION 1.85.2 LANGUAGES C CXX)
+project(Expanse VERSION 1.85.7 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -38,7 +38,7 @@ juce_generate_juce_header(Expanse)
 target_sources(Expanse PRIVATE
     PluginProcessor.cpp PluginProcessor.h ExpanseReverbParameters.h ExpanseRoom.h ExpanseHall.h ExpanseChamber.h ExpansePlate.h ExpanseAmbience.h ExpanseVintage.h ExpanseSpring.h ExpanseWetShape.h ExpanseDucking.h ExpanseWetFreeze.h ExpanseShimmer.h ExpanseCloud.h ExpanseGranular.h ExpanseResonator.h ExpanseDesigner.h ExpanseAlgorithmic.h ExpanseAlgorithmicTone.h ExpanseAlgorithmicModulation.h ExpanseRoomResponse.h ExpanseBackgroundWork.h ExpanseConvolution.h ExpanseConvolutionHandoff.h ExpanseConvolutionWorkBudget.h ExpanseConvolutionLevel.h ExpanseBranchFeedback.h ExpanseIrImport.h ExpanseIrWaveform.h ExpanseIrDecay.h ExpanseIrExport.h ExpanseIrShape.h ExpanseIrTransform.h ExpanseIrTone.h ExpanseIrMod.h ExpanseLiveChorus.h ExpanseLiveCharacter.h ExpanseGlobalFx.h
     PluginEditor.cpp PluginEditor.h MidiLearnIcon.h InterfaceStateLogic.h SharedHeaderLayout.h
-    ThemePalette.h ThemeBackdrop.h ComponentThemeEditor.h
+    ThemePalette.h ThemeBackdrop.h SharedThemeStore.h ComponentThemeEditor.h
     PresetStateCompatibility.h SequencerTargetOwnership.h ExpanseSequencer.h)
 target_compile_features(Expanse PRIVATE cxx_std_17)
 target_compile_definitions(Expanse PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)

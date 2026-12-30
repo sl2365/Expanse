@@ -26,6 +26,72 @@ const juce::Colour presetAccentColour(0xff72b9a9);
 constexpr auto presetFileExtension = ".expansepreset";
 constexpr auto sequencerTargetDragPrefix = "expanse-sequencer-target:";
 
+class CircularTextToggle final : public juce::ToggleButton
+{
+public:
+    bool hitTest(int x, int y) override
+    {
+        if (!juce::ToggleButton::hitTest(x, y)) return false;
+        const auto centre = getLocalBounds().toFloat().getCentre();
+        const float dx = static_cast<float>(x) - centre.x;
+        const float dy = static_cast<float>(y) - centre.y;
+        const float radius = 0.5f * static_cast<float>(juce::jmin(getWidth(), getHeight()));
+        return dx * dx + dy * dy <= radius * radius;
+    }
+};
+
+// Horizontal chain ends, with a separate floating centre link.
+void drawLinkGlyph(juce::Graphics& g, juce::Rectangle<float> bounds, bool linked)
+{
+    const auto c = bounds.getCentre();
+    const float scale = juce::jmin(bounds.getWidth(), bounds.getHeight()) / 18.0f;
+    juce::Path sides;
+    sides.startNewSubPath(c.x - 2.5f * scale, c.y - 3.8f * scale);
+    sides.lineTo(c.x - 4.0f * scale, c.y - 3.8f * scale);
+    sides.cubicTo(c.x - 8.5f * scale, c.y - 3.8f * scale,
+                  c.x - 8.5f * scale, c.y + 3.8f * scale,
+                  c.x - 4.0f * scale, c.y + 3.8f * scale);
+    sides.lineTo(c.x - 2.5f * scale, c.y + 3.8f * scale);
+    sides.startNewSubPath(c.x + 2.5f * scale, c.y - 3.8f * scale);
+    sides.lineTo(c.x + 4.0f * scale, c.y - 3.8f * scale);
+    sides.cubicTo(c.x + 8.5f * scale, c.y - 3.8f * scale,
+                  c.x + 8.5f * scale, c.y + 3.8f * scale,
+                  c.x + 4.0f * scale, c.y + 3.8f * scale);
+    sides.lineTo(c.x + 2.5f * scale, c.y + 3.8f * scale);
+    g.strokePath(sides, juce::PathStrokeType(1.6f * scale,
+        juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (linked)
+    {
+        juce::Path middle;
+        middle.startNewSubPath(c.x - 2.0f * scale, c.y);
+        middle.lineTo(c.x + 2.0f * scale, c.y);
+        g.strokePath(middle, juce::PathStrokeType(1.6f * scale,
+            juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+}
+
+// Match Afterglow v1.98.6 circular Link artwork and themed button colours.
+void paintCircularLinkButton(juce::Graphics& g, juce::ToggleButton& button,
+                         bool active, bool enabled, bool highlighted, bool down)
+{
+    auto& lf = button.getLookAndFeel();
+    const auto bounds = button.getLocalBounds().toFloat();
+    const auto circle = bounds.reduced(0.5f);
+    auto fill = expanseTheme::ink(lf, active && enabled
+        ? juce::Colour(0xff47432c) : juce::Colour(0xff242a30));
+    if (highlighted && enabled) fill = fill.brighter(0.10f);
+    if (down && enabled) fill = fill.darker(0.15f);
+    g.setColour(fill);
+    g.fillEllipse(circle);
+    g.setColour(expanseTheme::ink(lf, active && enabled
+        ? knobIndicatorColour : (highlighted ? knobLabelColour : juce::Colour(0xff59616a))));
+    g.drawEllipse(circle, 1.0f);
+    g.setColour(expanseTheme::ink(lf, enabled
+        ? (active ? knobIndicatorColour : knobValueColour)
+        : knobLabelColour).withAlpha(enabled ? 1.0f : 0.5f));
+    drawLinkGlyph(g, bounds.reduced(2.5f), active);
+}
+
 // Traced from the supplied duck reference. Only its dark artwork is filled;
 // even-odd subpaths keep the body and wing interiors transparent.
 void drawDuckIcon(juce::Graphics& g, juce::Rectangle<float> bounds)
@@ -251,8 +317,6 @@ juce::Path makeStarPath(juce::Rectangle<float> bounds)
 
 struct InterfaceSettings
 {
-    double themePercent = 50.0;
-    std::optional<bool> hideBar;
     bool sequencerOpen = false;
     bool sequencerAnimate = false;
 };
@@ -284,12 +348,7 @@ InterfaceSettings loadInterfaceSettings()
             continue;
         const auto key = line.substring(0, separator).trim();
         const auto value = line.substring(separator + 1).trim();
-        if (key.equalsIgnoreCase("ThemePercent"))
-            settings.themePercent = juce::jlimit(0.0, 100.0,
-                                                  static_cast<double>(value.getFloatValue()));
-        else if (key.equalsIgnoreCase("HideBar") && (value == "0" || value == "1"))
-            settings.hideBar = value == "1";
-        else if (key.equalsIgnoreCase("SequencerOpen"))
+        if (key.equalsIgnoreCase("SequencerOpen"))
             settings.sequencerOpen = value.getIntValue() != 0;
         else if (key.equalsIgnoreCase("SequencerAnimate"))
             settings.sequencerAnimate = value.getIntValue() != 0;
@@ -1273,7 +1332,7 @@ public:
                         expansefx::sequencer::targetPhaseParameterId(slot, bankIndex));
             }
             setName("Targets");
-            setTooltip("Drop a parameter label here. Left dial: Depth; right dial: Phase.");
+            setTooltip("Drop a parameter heading or switch here. Left dial: Depth; right dial: Phase.");
         }
 
         void visitMidiTargetDials(const std::function<void(juce::Component&, const juce::String&, juce::Rectangle<int>, bool)>& visit)
@@ -1374,7 +1433,7 @@ public:
             {
                 graphics.setColour(bankDimmed ? sequencerDisabledText(*this) : expanseTheme::ink(*this, knobLabelColour).darker(0.25f));
                 graphics.setFont(juce::FontOptions(10.5f));
-                graphics.drawFittedText("DROP PARAMETER LABELS HERE",
+                graphics.drawFittedText("DROP HEADINGS OR SWITCHES HERE",
                     8, 28, getWidth() - 16, getHeight() - 36,
                     juce::Justification::centred, 2);
                 return;
@@ -2003,6 +2062,7 @@ public:
                               &gateNudgeLeft, &gateNudgeRight })
             button->getProperties().set("compactPresetArrow", true);
         rangeLinkButton.setButtonText({});
+        rangeLinkButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         rangeLinkButton.setClickingTogglesState(true);
         rangeLinkButton.getProperties().set("rangeLinkIcon", true);
         rangeLinkButton.getProperties().set("yellowActive", true);
@@ -2250,9 +2310,9 @@ public:
         moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
-        peakSlider.setCentreDetent(0.0, 0.03);
+        peakSlider.setCentreDetent(0.0);
         peakSlider.setDoubleClickReturnValue(true, 0.0);
-        moveSlider.setCentreDetent(0.0, 0.03);
+        moveSlider.setCentreDetent(0.0);
         rateAttachment = makeSliderAttachment(expansefx::sequencer::bankId("sequencerRate", bankIndex), rateSlider);
         startAttachment = makeSliderAttachment(expansefx::sequencer::bankId("sequencerStart", bankIndex), startSlider);
         endAttachment = makeSliderAttachment(expansefx::sequencer::bankId("sequencerEnd", bankIndex), endSlider);
@@ -2490,7 +2550,7 @@ public:
         // Four headerless radio rows before the Gate knobs.
         // The shared 10 px ring and 9 px label stay intact; only row pitch is compacted.
         for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
-            gateModeButtons[i].setBounds(586, 12 + static_cast<int>(i) * 16, 68, 16);
+            gateModeButtons[i].setBounds(586, 11 + static_cast<int>(i) * 16, 68, 18);
         bipolarButton.setBounds(12, 88, 118, 24);
         // Anchor every polarity caption to the centred UNIPOLAR + layout.
         // The LED and text origin must not move as the mode changes.
@@ -2738,8 +2798,9 @@ private:
     {
         if (processor.isMidiLearnTarget(id))
             slider.getProperties().set("midiLearnId", id);
-        return std::make_unique<SliderAttachment>(processor.parameters,
-                                                   id, slider);
+        auto attachment = std::make_unique<SliderAttachment>(processor.parameters, id, slider);
+        if (auto* detented = dynamic_cast<DetentedSlider*>(&slider)) detented->configureBipolarDetent();
+        return attachment;
     }
 
     void configureSavedReset(DetentedSlider& slider, juce::String id)
@@ -2902,7 +2963,7 @@ private:
     dca::compactRadio::LedLabelToggle animateButton;
     std::array<dca::compactRadio::LedLabelToggle, 4> gateModeButtons;
     std::array<dca::compactRadio::LedLabelToggle, 3> bankButtons, bankPowerButtons;
-    juce::ToggleButton rangeLinkButton;
+    CircularTextToggle rangeLinkButton;
     juce::uint32 lastUserRefresh = 0;
     int displayedWaveform = -1;
     juce::File displayedUserSequence;
@@ -3176,6 +3237,23 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawComboBoxTextWhenNothingSelect
 
 void ExpanseAudioProcessorEditor::LookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label)
 {
+    if (auto* box = dynamic_cast<juce::ComboBox*>(label.getParentComponent()))
+    {
+        const auto& properties = box->getProperties();
+        if (properties.contains("animatedChoiceText") && !label.isBeingEdited())
+        {
+            // Paint the effective choice without changing the attachment's
+            // underlying selected ID, text, or host parameter.
+            g.fillAll(label.findColour(juce::Label::backgroundColourId));
+            g.setColour(label.findColour(juce::Label::textColourId)
+                .withMultipliedAlpha(label.isEnabled() ? 1.0f : 0.5f));
+            g.setFont(label.getFont());
+            g.drawFittedText(properties["animatedChoiceText"].toString(),
+                label.getBorderSize().subtractedFrom(label.getLocalBounds()),
+                label.getJustificationType(), 1, label.getMinimumHorizontalScale());
+            return;
+        }
+    }
     if (! sequencerDimmed(label) || label.isBeingEdited())
     {
         juce::LookAndFeel_V4::drawLabel(g, label);
@@ -3426,7 +3504,8 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
         button.getProperties().getWithDefault("standardTextButton", false));
     const bool midiIcon = static_cast<bool>(button.getProperties().getWithDefault("midiLearnIcon", false));
     const bool yellowActive = static_cast<bool>(button.getProperties().getWithDefault("yellowActive", false));
-    const bool active = button.getToggleState();
+    const bool active = static_cast<bool>(button.getProperties().getWithDefault(
+        "animatedToggleState", button.getToggleState()));
     // Use the visual state for icon colours without disabling Gate editing.
     const bool dimmed = sequencerDimmed(button);
     const bool enabled = button.isEnabled() && ! dimmed;
@@ -3451,6 +3530,13 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
         activeColour = activeColour.brighter(0.10f);
     if (shouldDrawButtonAsDown)
         activeColour = activeColour.darker(0.15f);
+
+    if (rangeLinkIcon)
+    {
+        paintCircularLinkButton(g, button, active, enabled, shouldDrawButtonAsHighlighted,
+                                shouldDrawButtonAsDown);
+        return;
+    }
 
     if (static_cast<bool>(button.getProperties().getWithDefault("freezeModeLed", false)))
     {
@@ -3534,30 +3620,6 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawToggleButton(
                                  ? button.getLocalBounds().withTrimmedLeft(16)
                                  : button.getLocalBounds()).reduced(5, 2),
                                  juce::Justification::centred, 1);
-        }
-        else if (rangeLinkIcon)
-        {
-            const auto centre = bounds.getCentre();
-            const float iconScale = static_cast<bool>(
-                button.getProperties().getWithDefault(
-                    "compactRangeLink", false)) ? 0.75f : 1.0f;
-            const auto upper = juce::Rectangle<float>(
-                10.0f * iconScale, 7.0f * iconScale)
-                .withCentre(centre.translated(-3.5f * iconScale,
-                                              -2.5f * iconScale));
-            const auto lower = juce::Rectangle<float>(
-                10.0f * iconScale, 7.0f * iconScale)
-                .withCentre(centre.translated(3.5f * iconScale,
-                                              2.5f * iconScale));
-            g.drawRoundedRectangle(upper, 3.0f * iconScale,
-                                   1.4f * iconScale);
-            g.drawRoundedRectangle(lower, 3.0f * iconScale,
-                                   1.4f * iconScale);
-            g.drawLine(centre.x - 2.0f * iconScale,
-                       centre.y - 1.5f * iconScale,
-                       centre.x + 2.0f * iconScale,
-                       centre.y + 1.5f * iconScale,
-                       1.4f * iconScale);
         }
         else if (snowflakeIcon)
         {
@@ -3907,6 +3969,8 @@ public:
                         }
                         add(*child, id, b, rotary);
                     }
+                    else if (dynamic_cast<CircularTextToggle*>(child) != nullptr)
+                        add(*child, id, child->getLocalBounds(), true);
                     else if (static_cast<bool>(child->getProperties().getWithDefault("sequencerBankPower", false)))
                         add(*child, id, juce::Rectangle<int>(8, 8).withCentre(child->getLocalBounds().getCentre()), true);
                     else add(*child, id, child->getLocalBounds(), false);
@@ -4044,9 +4108,9 @@ void ExpanseAudioProcessorEditor::setMidiLearnOpen(bool open)
 ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
+    // Poll the complete global snapshot before painting a newly opened editor.
+    processor.serviceComponentTheme(true);
     const auto storedSettings = loadInterfaceSettings();
-    if (storedSettings.hideBar.has_value())
-        processor.componentPalette().hideBar = *storedSettings.hideBar;
     const auto presetsDirectory = ExpanseAudioProcessor::getPresetsDirectory();
     loadFavouritePresets();
     const auto storedPresetFile = processor.getCurrentPresetFile();
@@ -4156,6 +4220,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         if (i == 8) dial->slider.getProperties().set("reverseRotaryFill", true);
         if (i == 7)
         {
+            dial->slider.setCentreDetent(50.0);
             dial->slider.getProperties().set("rotaryFillCentre", 50.0);
             dial->slider.textFromValueFunction = signedBalanceText;
             dial->slider.valueFromTextFunction = signedBalanceFromText;
@@ -4215,6 +4280,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         if (i == 4 || i == 13) dial->slider.getProperties().set("rotaryFillCentre", 100.0);
         if (i == 20 || i == expansefx::reverb::irEarlyLateIndex)
         {
+            dial->slider.setCentreDetent(50.0);
             dial->slider.getProperties().set("rotaryFillCentre", 50.0);
             dial->slider.textFromValueFunction = signedBalanceText;
             dial->slider.valueFromTextFunction = signedBalanceFromText;
@@ -4239,6 +4305,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
                             juce::dontSendNotification);
     };
     hybridDial = addDial("hybridBalance", "HYBRID", "Balance algorithmic and convolution wet signals; -100% algorithmic, 0% equal, 100% convolution.");
+    hybridDial->slider.setCentreDetent(50.0);
     hybridDial->slider.getProperties().set("compactIrValue", true);
     hybridDial->slider.setColour(juce::Slider::rotarySliderFillColourId, freezeActiveColour);
     hybridDial->slider.getProperties().set("fixedRotaryColour", true);
@@ -4304,7 +4371,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     mixDial = addDial(
         "mix", "MIX",
         "Blend dry and processed audio.");
-    mixDial->slider.setCentreDetent(50.0, 2.0);
+    mixDial->slider.setCentreDetent(50.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
     mixDial->slider.textFromValueFunction = [](double value)
     {
@@ -4317,7 +4384,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     outputDial = addDial(
         "output", "OUT",
         "Adjust the final output level. 0 dB is unity gain.");
-    outputDial->slider.setCentreDetent(0.0, 0.6);
+    outputDial->slider.setCentreDetent(0.0);
     outputDial->slider.setDoubleClickReturnValue(true, 0.0);
     themeDial = addDial(
         "", "THEME",
@@ -4325,13 +4392,8 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         false);
     themeDial->label.setJustificationType(juce::Justification::centred);
     themeDial->slider.setRange(0.0, 100.0, 0.1);
-    const auto defaultThemeXml = juce::XmlDocument::parse(
-        processor.componentThemeSettings().getChildFile("Theme.xml"));
-    const double initialThemeValue = defaultThemeXml != nullptr
-        && defaultThemeXml->hasAttribute("themeValue")
-        ? processor.componentPalette().themeValue : storedSettings.themePercent;
-    themeDial->slider.setValue(initialThemeValue, juce::dontSendNotification);
-    processor.componentPalette().themeValue = static_cast<float>(initialThemeValue);
+    themeDial->slider.setValue(processor.componentPalette().themeValue,
+                               juce::dontSendNotification);
     themeDial->slider.setDoubleClickReturnValue(true, 50.0);
     themeDial->slider.onInitReset = [this]
     {
@@ -4343,7 +4405,21 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     themeDial->label.getProperties().set("sharedHeaderCaption", true);
     themeDial->slider.onValueChange = [this]
     {
-        processor.componentPalette().themeValue = static_cast<float>(themeDial->slider.getValue());
+        auto& theme = processor.componentPalette();
+        const bool pendingExternalRefresh = observedThemeRevision != processor.componentThemeRevision();
+        const auto value = static_cast<float>(themeDial->slider.getValue());
+        if (theme.themeValue != value)
+        {
+            theme.themeValue = value;
+            processor.componentThemeChanged();
+        }
+        if (pendingExternalRefresh)
+        {
+            refreshComponentTheme();
+            if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
+        }
+        else
+            observedThemeRevision = processor.componentThemeRevision();
         information.setText(
             "THEME | Fade between background artwork and the selected colour gradient.",
             juce::dontSendNotification);
@@ -4353,7 +4429,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
 
     componentThemeEditor = std::make_unique<expanseTheme::ComponentThemeEditor>(*this,
         processor.componentPalette(), processor.componentThemeFile(), processor.componentThemeSettings(),
-        [this] { refreshComponentTheme(); saveInterfaceSettings(); },
+        [this] { processor.componentThemeChanged(); refreshComponentTheme(); },
         [this](const juce::String& message) { information.setText(message, juce::dontSendNotification); },
         [this](bool visible) { componentThemeButton.setToggleState(visible, juce::dontSendNotification); });
     componentThemeButton.setName("Theme Editor");
@@ -4387,7 +4463,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         juce::Slider::NoTextBox, false, 0, 0);
     browserMixDial->slider.getProperties().set("afterglowTopBarKnob", true);
     browserMixDial->label.getProperties().set("sharedHeaderCaption", true);
-    browserMixDial->slider.setCentreDetent(50.0, 2.0);
+    browserMixDial->slider.setCentreDetent(50.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
     browserMixDial->slider.textFromValueFunction = [](double value)
     {
@@ -4428,6 +4504,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     for (const int index : { 0, 5, 1, 2, 3, 4 })
         wetShapeBox.addItem(expansefx::reverb::shapeNames[static_cast<std::size_t>(index)], index + 1);
     configureCombo(wetShapeBox, wetShapeLabel, "Shape", "Bloom rises into a natural tail; Gated holds then fades; Natural is unchanged; Reverse rises then fades; Swell smoothly rises and falls; Contour adjusts decay curvature and gain.");
+    wetShapeLabel.parameterIdProvider = [] { return juce::String(expansefx::reverb::shapeModeId); };
     wetShapeLabel.setMinimumHorizontalScale(1.0f);
     wetShapeBox.getProperties().set("compactClosedCombo", true);
     wetShapeBox.getProperties().set("midiLearnId", expansefx::reverb::shapeModeId);
@@ -4516,6 +4593,8 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         dial->slider.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
     }
     duckSourceLabel.setText("SOURCE", juce::dontSendNotification);
+    duckSourceLabel.parameterIdProvider = [] { return juce::String(expansefx::reverb::duckSourceId); };
+    duckSourceLabel.setInterceptsMouseClicks(true, false);
     dca::compactRadio::configureHeading(duckSourceLabel);
     duckSourceLabel.setName("Ducking Source");
     setStripHelp(duckSourceLabel, "Internal: main input. External: host sidechain input.");
@@ -4544,7 +4623,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
         duckSourceAttachment->sendInitialUpdate();
     }
     freezeButton.setName("Freeze");
-    setStripHelp(freezeButton, "Hold the current stereo reverb tail. FRZ TIME sets hold duration; FRZ BUF sets loop length (FX panel). Momentary: hold and release. Toggle: click to hold or release.");
+    setStripHelp(freezeButton, "Hold the current stereo reverb tail. FRZ TIME sets hold duration; FRZ BUF sets loop length (FX panel). Momentary: hold and release. Toggle: press to hold or release immediately.");
     freezeButton.getProperties().set("snowflakeIcon", true);
     freezeButton.getProperties().set("yellowActive", true);
     freezeButton.getProperties().set("midiLearnId", expansefx::reverb::freezeId);
@@ -4554,7 +4633,7 @@ ExpanseAudioProcessorEditor::ExpanseAudioProcessorEditor(ExpanseAudioProcessor& 
     freezeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         processor.parameters, expansefx::reverb::freezeId, freezeButton);
     freezeModeButton.setName("Freeze Mode");
-    setStripHelp(freezeModeButton, "M (unlit): Momentary, hold to freeze and release to resume. T (lit): Toggle, click to freeze or resume.");
+    setStripHelp(freezeModeButton, "M (unlit): Momentary, hold to freeze and release to resume. T (lit): Toggle, press to freeze or resume immediately.");
     freezeModeButton.getProperties().set("freezeModeLed", true);
     freezeModeButton.getProperties().set("activeColour", juce::Colour(0xff55c96b).toString());
     freezeModeButton.getProperties().set("midiLearnId", expansefx::reverb::freezeModeId);
@@ -5147,6 +5226,7 @@ ExpanseAudioProcessorEditor::~ExpanseAudioProcessorEditor()
     }
     processor.cancelMidiLearn();
     midiLearnOverlay.reset();
+    processor.flushComponentTheme();
     saveInterfaceSettings();
     if (presetFolderNameWindow != nullptr)
     {
@@ -5214,6 +5294,29 @@ void ExpanseAudioProcessorEditor::mouseWheelMove(const juce::MouseEvent& event,
     if (next != decayGraphRangeDb) { decayGraphRangeDb = next; repaint(); }
 }
 
+void ExpanseAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
+{
+    // The existing editor listener observes child controls. Start the same
+    // target-list drag as a parameter heading, without changing a normal click.
+    if (!event.mods.isLeftButtonDown() || event.getDistanceFromDragStart() < 4
+        || !sequencerOpen || isDragAndDropActive()
+        || (midiLearnOverlay != nullptr && midiLearnOverlay->isVisible()))
+        return;
+
+    const auto* source = event.eventComponent;
+    juce::String parameterId;
+    if (source == &freezeButton) parameterId = expansefx::reverb::freezeId;
+    else if (source == &bypassButton) parameterId = "bypass";
+    else if (source == &duckInternalButton || source == &duckExternalButton)
+        parameterId = expansefx::reverb::duckSourceId;
+    if (expansefx::sequencer::targetChoiceForParameter(parameterId) <= 0)
+        return;
+
+    if (source == &freezeButton) freezeButton.cancelPressForTargetDrag();
+    startDragging(juce::var(juce::String(sequencerTargetDragPrefix) + parameterId),
+                  event.eventComponent);
+}
+
 void ExpanseAudioProcessorEditor::mouseEnter(const juce::MouseEvent& event)
 {
     // The sequencer uses the same resolver within its own scope.
@@ -5269,6 +5372,7 @@ ExpanseAudioProcessorEditor::Dial* ExpanseAudioProcessorEditor::addDial(
             processor.parameters, id, dial->slider);
     if (attachToParameter)
     {
+        dial->slider.configureBipolarDetent();
         if (auto* parameter = processor.parameters.getParameter(id))
         {
             const double initValue = parameter->convertFrom0to1(parameter->getDefaultValue());
@@ -5311,8 +5415,9 @@ bool ExpanseAudioProcessorEditor::restoreDialFromSavedState(Dial& dial)
 void ExpanseAudioProcessorEditor::refreshComponentTheme()
 {
     const auto& palette = processor.componentPalette();
-    if (themeDial != nullptr && std::abs(themeDial->slider.getValue() - palette.themeValue) > 0.0001)
-        themeDial->slider.setValue(palette.themeValue, juce::sendNotificationSync);
+    observedThemeRevision = processor.componentThemeRevision();
+    if (themeDial != nullptr)
+        themeDial->slider.setValue(palette.themeValue, juce::dontSendNotification);
     lookAndFeel.setThemePalette(palette);
     zoomLookAndFeel.setThemePalette(palette);
     for (auto& panel : sequencerPanels) if (panel != nullptr) panel->refreshComponentTheme(palette);
@@ -5709,6 +5814,12 @@ void ExpanseAudioProcessorEditor::updateSequencerTargetHighlights()
         const int bank = processor.assignedSequencerBank(expansefx::sequencer::targetChoiceForParameter(parameterId));
         dial->label.setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
     }
+    for (auto* heading : { &wetShapeLabel, &duckSourceLabel })
+    {
+        const auto id = heading->parameterIdProvider();
+        const int bank = processor.assignedSequencerBank(expansefx::sequencer::targetChoiceForParameter(id));
+        heading->setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
+    }
     sequencerPanel->updateTargetHighlights();
 }
 
@@ -5742,6 +5853,45 @@ void ExpanseAudioProcessorEditor::updateAnimatedParameterDisplays()
             dial->slider.repaint();
         }
     }
+
+    const auto liveValue = [this, animate](const juce::String& id) -> std::optional<float>
+    {
+        return animate ? processor.getSequencerAnimatedNormalised(id) : std::nullopt;
+    };
+    const auto paintOnly = [](juce::Component& component, const juce::Identifier& key,
+                             const juce::var& value)
+    {
+        auto& properties = component.getProperties();
+        if (value.isVoid())
+        {
+            if (!properties.contains(key)) return;
+            properties.remove(key);
+        }
+        else
+        {
+            if (properties.contains(key) && properties[key] == value) return;
+            properties.set(key, value);
+        }
+        component.repaint();
+    };
+    const auto showToggle = [&paintOnly](juce::ToggleButton& button,
+                                       std::optional<float> value, bool inverted = false)
+    {
+        paintOnly(button, "animatedToggleState", value.has_value()
+            ? juce::var((*value >= 0.5f) != inverted) : juce::var());
+    };
+    // The top-bar power LED has the inverse meaning of the Bypass parameter.
+    showToggle(bypassButton, liveValue("bypass"), true);
+    showToggle(freezeButton, liveValue(expansefx::reverb::freezeId));
+    const auto source = liveValue(expansefx::reverb::duckSourceId);
+    showToggle(duckInternalButton, source, true);
+    showToggle(duckExternalButton, source);
+
+    juce::var shapeText;
+    if (const auto shape = liveValue(expansefx::reverb::shapeModeId))
+        if (auto* parameter = processor.parameters.getParameter(expansefx::reverb::shapeModeId))
+            shapeText = parameter->getText(*shape, 64);
+    paintOnly(wetShapeBox, "animatedChoiceText", shapeText);
 }
 
 void ExpanseAudioProcessorEditor::randomiseEffectParameters()
@@ -7103,7 +7253,7 @@ void ExpanseAudioProcessorEditor::resized()
     placeCompactIrDial(convolutionFeedbackDial, 0, 1);
     // Identical SHAPE knob, label and value geometry on both engine pages.
     constexpr int footerY = 205;
-    wetShapeLabel.setBounds(690, footerY, 48, 24);
+    wetShapeLabel.setBounds(678, footerY, 60, 24);
     wetShapeBox.setBounds(740, footerY + 2, 90, 20);
     const auto placeShapeDial = [&](Dial* dial, juce::Label& value, int row)
     {
@@ -7134,7 +7284,7 @@ void ExpanseAudioProcessorEditor::resized()
     // Three columns: SOURCE | AMOUNT/THRESH | ATTACK/RELEASE.
     // Use the existing compact radio metrics and retain the meter geometry.
     constexpr int duckSourceX = 37, duckSourceY = 68;
-    duckSourceLabel.setBounds(duckSourceX + dca::compactRadio::headingInset, duckSourceY, 56,
+    duckSourceLabel.setBounds(duckSourceX + dca::compactRadio::headingInset, duckSourceY, 64,
                               dca::compactRadio::headingHeight);
     duckInternalButton.setBounds(duckSourceX, duckSourceY + dca::compactRadio::firstRowOffset, 60,
                                  dca::compactRadio::rowHeight);
@@ -7170,9 +7320,9 @@ void ExpanseAudioProcessorEditor::resized()
         logoHitArea.setBounds(logoArea.withWidth(juce::jmin(logoArea.getWidth(), width)).getSmallestIntegerContainer());
     }
     // Keep the engine radios and the independent LED in the same third row.
-    algorithmicEngineButton.setBounds(226, 1, 96, 16);
-    convolutionEngineButton.setBounds(226, 18, 96, 16);
-    hybridEngineButton.setBounds(226, 35, 96, 16);
+    algorithmicEngineButton.setBounds(226, 0, 96, 18);
+    convolutionEngineButton.setBounds(226, 17, 96, 18);
+    hybridEngineButton.setBounds(226, 34, 96, 18);
     reverbTypeLabel.setBounds(325, 1, 112, 13);
     reverbTypeBox.setBounds(325, 15, 112, 26);
     roomSpaceLabel.setBounds(449, 1, 112, 13);
@@ -7266,6 +7416,12 @@ void ExpanseAudioProcessorEditor::resized()
 
 void ExpanseAudioProcessorEditor::timerCallback()
 {
+    processor.serviceComponentTheme();
+    if (observedThemeRevision != processor.componentThemeRevision())
+    {
+        refreshComponentTheme();
+        if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
+    }
     freezeButton.checkMomentaryRelease();
     if (componentThemeEditor != nullptr)
         componentThemeEditor->setExternalDialogActive(irChooser != nullptr || presetChooserActive || presetOverwriteWindow != nullptr
@@ -7511,13 +7667,9 @@ void ExpanseAudioProcessorEditor::saveInterfaceSettings() const
     const auto directory = ExpanseAudioProcessor::getSettingsDirectory();
     if (! directory.isDirectory() && directory.createDirectory().failed())
         return;
-    const double themePercent = themeDial != nullptr
-        ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 50.0;
     juce::String text;
     text << "; Expanse interface settings\r\n"
          << "[GUI]\r\n"
-         << "ThemePercent=" << juce::String(themePercent, 1) << "\r\n"
-         << "HideBar=" << (processor.componentPalette().hideBar ? 1 : 0) << "\r\n"
          << "SequencerOpen=" << (sequencerOpen ? 1 : 0) << "\r\n"
          << "SequencerAnimate="
          << (sequencerPanel != nullptr && sequencerPanel->getAnimate()

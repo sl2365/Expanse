@@ -6,7 +6,7 @@
 #include <cmath>
 
 // The SV-Sampler component-palette engine, with Expanse-specific semantic roles.
-// Keep these independent of APVTS, host state, the artwork blend and sequencer HSL.
+// Keep these independent of APVTS and host/preset sound state.
 namespace expanseTheme
 {
 enum Role : std::size_t { background, panel, inset, border, text, value, track, knob,
@@ -106,7 +106,7 @@ inline juce::Colour mapColour(const Palette& p, juce::Colour factory)
 }
 inline Role sequencerRole(int bank) noexcept
 { return static_cast<Role>(static_cast<std::size_t>(sequencer1) + static_cast<std::size_t>(juce::jlimit(0, 2, bank))); }
-// Instance-owned palette provider; no global mutable GUI state.
+// Each editor's look and feel observes the installation-wide shared palette.
 struct PaletteProvider
 {
     virtual ~PaletteProvider() = default;
@@ -126,17 +126,22 @@ inline juce::Colour ink(juce::TreeViewItem& item, juce::Colour factory)
 { if (auto* view=item.getOwnerView()) return ink(*view,factory); return factory; }
 
 // Complete current XML on save; missing roles in older themes use factory colours.
-inline bool writeTheme(const juce::File& target,const Palette& palette)
+inline bool writeTheme(const juce::File& target,const Palette& palette,
+                       const juce::File* activeAssociation=nullptr)
 {
     if (target.getParentDirectory().createDirectory().failed()) return false;
     juce::XmlElement xml("ComponentTheme");
     for(std::size_t i=0;i<count;++i) xml.setAttribute(roles[i].key,juce::Colour(palette[i]).toString());
     xml.setAttribute("hideBar",palette.hideBar ? 1 : 0);
     xml.setAttribute("themeValue", juce::String(palette.themeValue, 1));
+    // Only the private active-theme snapshot carries the named-file association.
+    if (activeAssociation != nullptr && *activeAssociation != juce::File{})
+        xml.setAttribute("associatedThemePath", activeAssociation->getFullPathName());
     const juce::TemporaryFile temp(target);
     return temp.getFile().replaceWithText(xml.toString()) && temp.overwriteTargetFileWithTemporary();
 }
-inline bool readTheme(const juce::File& source,Palette& result)
+inline bool readTheme(const juce::File& source,Palette& result,
+                      juce::File* activeAssociation=nullptr)
 {
     if(!source.existsAsFile() || source.getSize()>65536) return false;
     const auto xml=juce::XmlDocument::parse(source);
@@ -167,6 +172,18 @@ inline bool readTheme(const juce::File& source,Palette& result)
         if (parsedValue.ec != std::errc{} || parsedValue.ptr != begin + value.getNumBytesAsUTF8()
             || !std::isfinite(parsed) || parsed < 0.0f || parsed > 100.0f) return false;
         next.themeValue = parsed;
+    }
+    if (activeAssociation != nullptr)
+    {
+        *activeAssociation=juce::File{};
+        const auto path=xml->getStringAttribute("associatedThemePath");
+        if (path.isNotEmpty() && juce::File::isAbsolutePath(path))
+        {
+            const juce::File candidate(path);
+            if (candidate.hasFileExtension(".xml") && candidate.existsAsFile()
+                && candidate != source && candidate != source.getSiblingFile("Theme.xml"))
+                *activeAssociation=candidate;
+        }
     }
     result=next; return true;
 }

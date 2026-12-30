@@ -63,13 +63,15 @@ enum class Waveform
     pulse75Double
 };
 
+enum class TargetResponse { automatic, continuous, mirrored };
 struct TargetInfo
 {
     const char* parameterId;
     const char* displayName;
+    TargetResponse response = TargetResponse::automatic;
 };
 
-inline constexpr std::array<TargetInfo, 68> targets
+inline constexpr std::array<TargetInfo, 72> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -138,7 +140,11 @@ inline constexpr std::array<TargetInfo, 68> targets
     { "sequencerStart_b3", "S3 Start" },
     { "sequencerEnd_b3", "S3 End" },
     { "sequencerGateAttack", "Gate Att" },
-    { "sequencerGateRelease", "Gate Rel" }
+    { "sequencerGateRelease", "Gate Rel" },
+    { "wetFreeze", "Freeze" },
+    { "bypass", "Bypass" },
+    { "wetShape", "Shape Mode" },
+    { "duckSource", "Ducking Source" }
 }};
 
 // Block-local assignment snapshot. Negative means unassigned; zero is a
@@ -175,6 +181,10 @@ inline constexpr int algorithmicFeedbackTargetChoice = 53;
 inline constexpr int convolutionFeedbackTargetChoice = 54;
 inline constexpr int sequencerGateAttackTargetChoice = 67;
 inline constexpr int sequencerGateReleaseTargetChoice = 68;
+inline constexpr int freezeSwitchTargetChoice = 69;
+inline constexpr int bypassTargetChoice = 70;
+inline constexpr int shapeModeTargetChoice = 71;
+inline constexpr int duckSourceTargetChoice = 72;
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {
     return bank == 0 ? baseChoice : 55 + (bank - 1) * 6 + baseChoice - sequencerAttackTargetChoice;
@@ -366,14 +376,37 @@ inline float modulatedNormalised(float base, const ModulationSample& sample) noe
     const float amount = juce::jlimit(0.0f, 1.0f, 2.0f * canonical - 1.0f);
     return sample.negative ? base - amount * base : base + amount * (1.0f - base);
 }
+// Both unipolar polarities store magnitude in canonical [0.5, 1].
+// Bipolar stores signed values in [0, 1]. Select a discrete state from
+// the shaped step FIRST, then apply the individual target depth to that
+// state, never to the raw step magnitude before its threshold.
+inline float mirroredSelectorNormalised(float base, const ModulationSample& sample,
+                                        int choiceCount) noexcept
+{
+    if (choiceCount < 2) return base;
+    const float signedValue=2.0f*juce::jlimit(0.0f,1.0f,sample.canonical)-1.0f;
+    const float magnitude=sample.bipolar?std::abs(signedValue):juce::jlimit(0.0f,1.0f,signedValue);
+    const float depth=juce::jlimit(0.0f,1.0f,sample.depth);
+    if (depth <= 0.0f) return base;
+    // A binary switch has no partial state. Below half depth retain the
+    // saved state; at half depth or greater use the visible +/-50% crossing.
+    if (choiceCount == 2)
+        return depth >= 0.5f ? (magnitude >= 0.5f ? 1.0f : 0.0f) : base;
+    const float intervals=static_cast<float>(choiceCount-1);
+    const float selected=std::round(magnitude*intervals)/intervals;
+    // For a radio group, depth limits movement from its saved choice toward
+    // the already selected option; snap the result to a legal choice.
+    return std::round((base+(selected-base)*depth)*intervals)/intervals;
+}
 inline float combineModulation(float base, const std::array<ModulationFrame, bankCount>& frames,
-                               int target) noexcept
+                               int target, int selectorChoiceCount = 0) noexcept
 {
     for (const auto& frame : frames)
     {
         const auto& sample = frame[static_cast<size_t>(target)];
         if (sample.assigned)
-            return juce::jlimit(0.0f, 1.0f, modulatedNormalised(base, sample));
+            return juce::jlimit(0.0f, 1.0f, selectorChoiceCount > 0
+                ? mirroredSelectorNormalised(base, sample, selectorChoiceCount) : modulatedNormalised(base, sample));
     }
     return juce::jlimit(0.0f, 1.0f, base);
 }

@@ -359,6 +359,8 @@ private:
     {
         if(closing || overwriteWindow || file==juce::File{}) return;
         file=file.withFileExtension(".xml");
+        if(file==settingsDirectory.getChildFile("ActiveTheme.xml") || file==settingsDirectory.getChildFile("Theme.xml"))
+        { report("Choose a named theme file; use Set as Default for the default theme."); return; }
         if(!file.exists() && !confirmEvenIfMissing) { commitFile(file); return; }
         if(file.exists() && !file.existsAsFile()) { report("The destination is not a file."); return; }
         const bool replacing=file.existsAsFile();

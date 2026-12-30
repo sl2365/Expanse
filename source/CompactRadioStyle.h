@@ -95,7 +95,8 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
 {
     const auto ink = [&resolve](juce::Colour c) { return resolve ? resolve(c) : c; };
     const auto bounds = button.getLocalBounds().toFloat();
-    const bool active = button.getToggleState();
+    const bool active = static_cast<bool>(button.getProperties().getWithDefault(
+        "animatedToggleState", button.getToggleState()));
     const bool enabled = button.isEnabled();
     auto activeColour = juce::Colour(0xffffad42);
     const auto configuredColour = button.getProperties()
