@@ -431,7 +431,7 @@ If the portable Settings folder cannot be created or is not writable, component 
 
 ## Build
 
-The released VST3 does not require a build. This source package is v1.85.7. To compile from source, use the following setup.
+The released VST3 does not require a build. This source package is v1.85.8. To compile from source, use the following setup.
 
 Place the project at `_Projects\Expanse` beside `_Projects\_Tools`. Keep the final artwork in `Resources\logo.png` (280 × 43 recommended) and `Resources\background.png` (preferred, 910 × 470 recommended; `background.jpg` remains a fallback) in the project folder. The background is optional; missing or invalid artwork falls back to the surround gradient at the artwork end of THEME. Rebuild after replacing either artwork file. Source-update archives exclude Resources to preserve local artwork.
 

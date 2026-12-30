@@ -3239,8 +3239,8 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawLabel(juce::Graphics& g, juce
 {
     if (auto* box = dynamic_cast<juce::ComboBox*>(label.getParentComponent()))
     {
-        const auto& properties = box->getProperties();
-        if (properties.contains("animatedChoiceText") && !label.isBeingEdited())
+        const auto& comboProperties = box->getProperties();
+        if (comboProperties.contains("animatedChoiceText") && !label.isBeingEdited())
         {
             // Paint the effective choice without changing the attachment's
             // underlying selected ID, text, or host parameter.
@@ -3248,7 +3248,7 @@ void ExpanseAudioProcessorEditor::LookAndFeel::drawLabel(juce::Graphics& g, juce
             g.setColour(label.findColour(juce::Label::textColourId)
                 .withMultipliedAlpha(label.isEnabled() ? 1.0f : 0.5f));
             g.setFont(label.getFont());
-            g.drawFittedText(properties["animatedChoiceText"].toString(),
+            g.drawFittedText(comboProperties["animatedChoiceText"].toString(),
                 label.getBorderSize().subtractedFrom(label.getLocalBounds()),
                 label.getJustificationType(), 1, label.getMinimumHorizontalScale());
             return;
@@ -5427,9 +5427,9 @@ void ExpanseAudioProcessorEditor::refreshComponentTheme()
         {
             if (!component.isColourSpecified(id)) return;
             const juce::Identifier key("themeFactory_" + juce::String(id));
-            auto& properties = component.getProperties();
-            if (!properties.contains(key)) properties.set(key, component.findColour(id).toString());
-            const auto base = juce::Colour::fromString(properties[key].toString());
+            auto& themeProperties = component.getProperties();
+            if (!themeProperties.contains(key)) themeProperties.set(key, component.findColour(id).toString());
+            const auto base = juce::Colour::fromString(themeProperties[key].toString());
             component.setColour(id,expanseTheme::mapColour(palette,base));
         };
         if (auto* label = dynamic_cast<ParameterDragLabel*>(&component)) label->refreshThemeColour();
@@ -5861,16 +5861,16 @@ void ExpanseAudioProcessorEditor::updateAnimatedParameterDisplays()
     const auto paintOnly = [](juce::Component& component, const juce::Identifier& key,
                              const juce::var& value)
     {
-        auto& properties = component.getProperties();
+        auto& animationProperties = component.getProperties();
         if (value.isVoid())
         {
-            if (!properties.contains(key)) return;
-            properties.remove(key);
+            if (!animationProperties.contains(key)) return;
+            animationProperties.remove(key);
         }
         else
         {
-            if (properties.contains(key) && properties[key] == value) return;
-            properties.set(key, value);
+            if (animationProperties.contains(key) && animationProperties[key] == value) return;
+            animationProperties.set(key, value);
         }
         component.repaint();
     };

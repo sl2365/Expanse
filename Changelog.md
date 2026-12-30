@@ -1,3 +1,7 @@
+## v1.85.8 — Build warning fix (2026-12-30)
+
+- Rename local property-set references in the editor to avoid MSVC C4458 shadowing juce::Component::properties. No behavior changes.
+
 ## v1.85.7 — Discrete sequencer target animation (2026-12-30)
 
 - ANIM now paints the actual sequenced Freeze and Bypass states, active INT/EXT ducking source and current Shape choice. The Power LED is inverted relative to Bypass. The visual override never changes the underlying button or dropdown values; disabling ANIM or removing modulation restores the saved display. Shape editing controls continue to follow the saved mode.
