@@ -13,6 +13,15 @@
 
 namespace
 {
+float envelopeOnePoleCoefficient(float cutoffHz, double sampleRate) noexcept
+{
+    const auto safeRate = juce::jmax(1.0, sampleRate);
+    const auto safeCutoff = juce::jlimit(
+        1.0f, static_cast<float>(safeRate * 0.45), cutoffHz);
+    return std::exp(-juce::MathConstants<float>::twoPi * safeCutoff
+                    / static_cast<float>(safeRate));
+}
+
 namespace ParameterIds
 {
 constexpr auto mix = "mix";
@@ -140,6 +149,7 @@ void ExpanseAudioProcessor::saveDefaultZoom() const
 void ExpanseAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
 {
     // Presets never carry instance-only UI state, even if externally edited.
+    state.removeProperty("editorLowerPanelState", nullptr);
     state.removeProperty("instanceZoom", nullptr);
 
 }
@@ -560,6 +570,7 @@ juce::Result ExpanseAudioProcessor::completeCompatibleState(juce::ValueTree& sta
         [](int schema)
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            if (schema == 53) return 72;
             if (schema == 52) return 68; // Target catalogue before discrete selectors.
             if (schema == 51) return 54; // Verified prior target catalogue.
 
@@ -567,6 +578,24 @@ juce::Result ExpanseAudioProcessor::completeCompatibleState(juce::ValueTree& sta
         },
         isTargetAssignmentId, targetParameterId, juce::Identifier("instanceZoom"), hostState);
     if (result.failed()) return result;
+    // Legacy choice 3 stays reserved for old host automation. In saved states
+    // migrate it to Forward + Played so the visible Direction list has no Played.
+    for (int bank=0; bank<bankCount; ++bank)
+    {
+        juce::ValueTree dir, mode;
+        for (int i=0; i<state.getNumChildren(); ++i)
+        {
+            auto child=state.getChild(i);
+            const auto id=child.getProperty("id").toString();
+            if(id==bankId("sequencerDirection",bank)) dir=child;
+            if(id==bankId("sequencerDirectionMode",bank)) mode=child;
+        }
+        if(dir.isValid() && mode.isValid() && static_cast<int>(dir.getProperty("value"))==3)
+        {
+            dir.setProperty("value",0,nullptr);
+            if(static_cast<int>(mode.getProperty("value"))==0) mode.setProperty("value",3,nullptr);
+        }
+    }
     state.setProperty(expansefx::reverb::irPathProperty, irA, nullptr);
     state.setProperty(expansefx::reverb::irPathBProperty, irB, nullptr);
     return result;
@@ -609,6 +638,7 @@ juce::Result ExpanseAudioProcessor::loadPresetFromFile(
     freezeGeneration.fetch_add(1, std::memory_order_acq_rel);
     freezeExpiredGeneration.store(0, std::memory_order_release);
     freezeResetRequested.store(true, std::memory_order_release);
+    pendingModulationReset.store(true, std::memory_order_release);
     requestImpulseFromState();
     parameters.state.setProperty(
         "currentPresetPath", presetFile.getFullPathName(), nullptr);
@@ -783,8 +813,11 @@ ExpanseAudioProcessor::createParameterLayout()
             bankName + " Range Link", false));
         layout.push_back(std::make_unique<APC>(
             juce::ParameterID(expansefx::sequencer::bankId("sequencerDirection", bank), 1), bankName + " Direction",
-            juce::StringArray { "Forward", "Bounce", "Reverse", "Played", "Random", "Once" },
+            juce::StringArray { "Forward", "Bounce", "Reverse", "Played (Legacy)", "Random", "Once" },
             0));
+        layout.push_back(std::make_unique<APC>(
+            juce::ParameterID(expansefx::sequencer::bankId("sequencerDirectionMode", bank), 1), bankName + " Direction Mode",
+            juce::StringArray { "Normal", "Env Played", "Env Step", "Played", "Step" }, 0));
         layout.push_back(std::make_unique<APB>(
             juce::ParameterID(expansefx::sequencer::bankId("sequencerBipolar", bank), 1), bankName + " Bipolar", false));
         layout.push_back(std::make_unique<APB>(
@@ -995,8 +1028,46 @@ ExpanseAudioProcessor::createParameterLayout()
     for (const auto* id : { "sequencerGateAttack", "sequencerGateRelease" })
         layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1),
             juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
-            juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
 
+    // Envelope follower is independent of the three sequencer banks and Gate.
+    const auto envFloat = [&](const char* id, const char* name, float lo, float hi, float interval, float def,
+                              const char* unit, int decimals, bool skew)
+    {
+        auto range = juce::NormalisableRange<float>(lo, hi, interval);
+        if (skew) range.setSkewForCentre(std::sqrt(lo * hi));
+        const juce::String suffix(unit);
+        auto attrs = juce::AudioParameterFloatAttributes().withLabel(suffix)
+            .withStringFromValueFunction([suffix, decimals](float v, int) { return juce::String(v, v==0.0f?0:decimals) + suffix; })
+            .withValueFromStringFunction([](const juce::String& text) { return text.getFloatValue(); });
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1), name, range, def, attrs));
+    };
+    envFloat("envSensitivity", "Envelope Sensitivity", -24, 24, 0.1f, 0, " dB", 1, false);
+    envFloat("envAttack", "Envelope Attack", 1, 500, 0.1f, 10, " ms", 1, true);
+    envFloat("envRelease", "Envelope Release", 1, 2000, 0.1f, 80, " ms", 1, true);
+    envFloat("envHP", "Envelope Detection HP", 20, 20000, 1, 20, " Hz", 0, true);
+    envFloat("envLP", "Envelope Detection LP", 20, 20000, 1, 20000, " Hz", 0, true);
+    envFloat("envDepth", "Envelope Depth", -100, 100, 0.1f, 100, "%", 1, false);
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envEnabled", 1), "Envelope On", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envExternal", 1), "Envelope External", false));
+    juce::StringArray envTargetNames { "None" };
+    for (int choice = 1; choice <= static_cast<int>(expansefx::sequencer::targets.size()); ++choice)
+        envTargetNames.add(expansefx::sequencer::targetName(choice));
+    for (int slot = 0; slot < expansefx::envelope::slotCount; ++slot)
+    {
+        using namespace expansefx::sequencer;
+        layout.push_back(std::make_unique<APC>(juce::ParameterID(envTargetId(slot), 1),
+            "Envelope Target " + juce::String(slot+1), envTargetNames, 0,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+        layout.push_back(std::make_unique<APB>(juce::ParameterID(envTargetEnabledId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Enabled", true));
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(envTargetDepthId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Depth",
+            juce::NormalisableRange<float>(0, 1, 0.0005f), 1.0f,
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction([](float v, int) { return juce::String(v*200.0f-100.0f, v==0.5f?0:1)+"%"; })
+                .withValueFromStringFunction([](const juce::String& v) { return (v.getFloatValue()+100.0f)/200.0f; })));
+    }
     return { layout.begin(), layout.end() };
 }
 
@@ -1055,6 +1126,7 @@ void ExpanseAudioProcessor::bindParameterPointers()
         bankRaw.sequencerStart = bind(expansefx::sequencer::bankId("sequencerStart", bank));
         bankRaw.sequencerEnd = bind(expansefx::sequencer::bankId("sequencerEnd", bank));
         bankRaw.sequencerDirection = bind(expansefx::sequencer::bankId("sequencerDirection", bank));
+        bankRaw.sequencerDirectionMode = bind(expansefx::sequencer::bankId("sequencerDirectionMode", bank));
         bankRaw.sequencerBipolar = bind(expansefx::sequencer::bankId("sequencerBipolar", bank));
         bankRaw.sequencerUnipolarNegative = bind(expansefx::sequencer::bankId("sequencerUnipolarNegative", bank));
         bankRaw.sequencerAttack = bind(expansefx::sequencer::bankId("sequencerAttack", bank));
@@ -1086,6 +1158,14 @@ void ExpanseAudioProcessor::bindParameterPointers()
     raw.sequencerGateMode = bind("sequencerGateMode");
     for (int step = 0; step < expansefx::sequencer::stepCount; ++step)
         raw.sequencerGateSteps[static_cast<size_t>(step)] = bind(expansefx::sequencer::gateStepParameterId(step));
+    const std::array<const char*, 8> envIds { "envSensitivity","envAttack","envRelease","envHP","envLP","envDepth","envEnabled","envExternal" };
+    for (size_t i=0; i<envIds.size(); ++i) envControls[i] = bind(envIds[i]);
+    for (int i=0; i<expansefx::envelope::slotCount; ++i)
+    {
+        envChoices[static_cast<size_t>(i)] = bind(expansefx::sequencer::envTargetId(i));
+        envDepths[static_cast<size_t>(i)] = bind(expansefx::sequencer::envTargetDepthId(i));
+        envEnabledSlots[static_cast<size_t>(i)] = bind(expansefx::sequencer::envTargetEnabledId(i));
+    }
     for (size_t target = 0; target < expansefx::sequencer::targets.size(); ++target)
     {
         const auto& info = expansefx::sequencer::targets[target];
@@ -1156,7 +1236,25 @@ bool ExpanseAudioProcessor::validateSequencerTargetState(const juce::ValueTree& 
             }
             if (matches != 1) return false;
         }
-    return layout.valid();
+    if (!layout.valid()) return false;
+    std::array<bool, targets.size()+1> envOwned {};
+    for (int slot=0; slot<expansefx::envelope::slotCount; ++slot)
+    {
+        int matches=0;
+        for (int i=0; i<state.getNumChildren(); ++i)
+        {
+            const auto field=state.getChild(i);
+            if (field.getProperty("id").toString()!=envTargetId(slot)) continue;
+            double value=0;
+            if (++matches != 1 || !dca::presetState::number(field.getProperty("value"), value)
+                || value<0 || value>static_cast<double>(targets.size()) || std::floor(value)!=value) return false;
+            const int choice=static_cast<int>(value);
+            if (choice!=0 && (!isEnvelopeDestination(choice) || envOwned[static_cast<size_t>(choice)])) return false;
+            envOwned[static_cast<size_t>(choice)]=true;
+        }
+        if (matches != 1) return false;
+    }
+    return true;
 }
 
 int ExpanseAudioProcessor::assignedSequencerBank(int targetChoice) const noexcept
@@ -1256,6 +1354,67 @@ void ExpanseAudioProcessor::randomiseSequencerTargets(int bank)
     updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
+ExpanseAudioProcessor::TargetHighlights ExpanseAudioProcessor::getTargetHighlights() const noexcept
+{
+    using namespace expansefx::sequencer;
+    TargetHighlights result;
+    result.sequencerOwners = sequencerTargetLayout().owners();
+    for (auto* target : envChoices)
+    {
+        const auto choice = juce::roundToInt(load(target));
+        if (isEnvelopeDestination(choice))
+            result.envelopeOwners[static_cast<size_t>(canonicalTargetChoice(choice))] = true;
+    }
+    return result;
+}
+
+bool ExpanseAudioProcessor::isEnvelopeTargetAssigned(int choice) const noexcept
+{
+    using namespace expansefx::sequencer;
+    if (!isEnvelopeDestination(choice)) return false;
+    const int canonical=canonicalTargetChoice(choice);
+    for (auto* target : envChoices)
+        if (canonicalTargetChoice(juce::roundToInt(load(target)))==canonical) return true;
+    return false;
+}
+
+bool ExpanseAudioProcessor::addEnvelopeTarget(int choice)
+{
+    using namespace expansefx::sequencer;
+    const juce::ScopedLock lock(midiStateLock);
+    if (!isEnvelopeDestination(choice) || isEnvelopeTargetAssigned(choice)) return false;
+    for (int slot=0;slot<expansefx::envelope::slotCount;++slot)
+        if (load(envChoices[static_cast<size_t>(slot)])==0)
+        {
+            setSequencerTargetValue(envTargetDepthId(slot),1);
+            setSequencerTargetValue(envTargetEnabledId(slot),1);
+            setSequencerTargetValue(envTargetId(slot),static_cast<float>(choice));
+            updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+            return true;
+        }
+    return false;
+}
+
+void ExpanseAudioProcessor::removeEnvelopeTarget(int slot)
+{
+    if (slot<0 || slot>=expansefx::envelope::slotCount) return;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        setSequencerTargetValue(expansefx::sequencer::envTargetId(slot),0);
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+std::array<std::uint32_t, expansefx::envelope::historySize> ExpanseAudioProcessor::envelopeDisplay() const noexcept
+{
+    std::array<std::uint32_t, expansefx::envelope::historySize> result {};
+    if (!isEnvelopeEffective()) return result;
+    auto write=envHistoryWrite.load(std::memory_order_acquire);
+    for (size_t i=0;i<result.size();++i)
+        result[i]=envHistory[(write+i)%result.size()].load(std::memory_order_relaxed);
+    return result;
+}
+
 bool ExpanseAudioProcessor::isSequencerTargetAssigned(int targetChoice) const noexcept
 { return assignedSequencerBank(targetChoice) >= 0; }
 float ExpanseAudioProcessor::applySequencerFrames(int targetChoice, float baseValue,
@@ -1264,24 +1423,49 @@ float ExpanseAudioProcessor::applySequencerFrames(int targetChoice, float baseVa
     if (targetChoice <= 0 || targetChoice > static_cast<int>(sequencerTargetParameters.size())) return baseValue;
     auto* parameter = sequencerTargetParameters[static_cast<size_t>(targetChoice - 1)];
     if (parameter == nullptr) return baseValue;
+    const int frameChoice = expansefx::sequencer::canonicalTargetChoice(targetChoice);
     bool assigned = false;
-    for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(targetChoice)].assigned;
+    for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(frameChoice)].assigned;
     auto& animated = sequencerAnimatedNormalised[static_cast<size_t>(targetChoice - 1)];
-    if (!assigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
+    const float envAmount = envAmounts[static_cast<size_t>(frameChoice)];
+    const bool envAssigned = envAmount != 0.0f;
+    if (!assigned && !envAssigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
     const float base = juce::jlimit(0.0f, 1.0f, parameter->convertTo0to1(baseValue));
     const int selectorChoiceCount = sequencerSelectorChoiceCounts[static_cast<size_t>(targetChoice - 1)];
-    const float value = expansefx::sequencer::combineModulation(base, frames, targetChoice, selectorChoiceCount);
+    float value = targetChoice == expansefx::sequencer::bypassTargetChoice
+        ? expansefx::sequencer::combineBypassAsPower(base, frames)
+        : expansefx::sequencer::combineModulation(base, frames, frameChoice, selectorChoiceCount);
+    if (envAssigned)
+    {
+        if (selectorChoiceCount == 0)
+            value = expansefx::envelope::modulate(value,envBlockLevel,envAmount);
+        else if (std::abs(envAmount)>=0.5f)
+        {
+            const bool on=(envBlockLevel>=0.5f)==(envAmount>0.0f);
+            value=(on != (targetChoice==expansefx::sequencer::bypassTargetChoice)) ? 1.0f : 0.0f;
+        }
+    }
     const float actual = parameter->convertFrom0to1(value);
     animated.store(selectorChoiceCount > 0 ? parameter->convertTo0to1(actual) : value, std::memory_order_relaxed);
     return actual;
 }
 std::optional<float> ExpanseAudioProcessor::getSequencerAnimatedNormalised(const juce::String& parameterId) const noexcept
 {
-    const int choice = expansefx::sequencer::targetChoiceForParameter(parameterId);
-    if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())
-        || load(masterSequencerEnabled) < 0.5f || !isSequencerTargetAssigned(choice)) return std::nullopt;
+    return getSequencerAnimatedNormalised(expansefx::sequencer::targetChoiceForParameter(parameterId));
+}
+
+std::optional<float> ExpanseAudioProcessor::getSequencerAnimatedNormalised(int choice) const noexcept
+{
+    if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())) return std::nullopt;
+    // Most controls are not modulated. Avoid ownership scans for those
+    // whose audio-thread animation snapshot is already inactive.
     const float value = sequencerAnimatedNormalised[static_cast<size_t>(choice - 1)].load(std::memory_order_relaxed);
     if (!std::isfinite(value) || value < 0.0f) return std::nullopt;
+    if ((!(load(masterSequencerEnabled) >= 0.5f && isSequencerTargetAssigned(choice))
+            && !(isEnvelopeEffective() && isEnvelopeTargetAssigned(choice)))
+        || lastCallbackWasBypassed.load(std::memory_order_relaxed)) return std::nullopt;
+    const auto lastCallback = lastProcessBlockMs.load(std::memory_order_relaxed);
+    if (lastCallback == 0 || juce::Time::getMillisecondCounter() - lastCallback > 250u) return std::nullopt;
     return juce::jlimit(0.0f, 1.0f, value);
 }
 
@@ -1405,6 +1589,22 @@ void ExpanseAudioProcessor::requestImpulseFromState()
                         convolutionRate.load(), convolutionBlock.load());
 }
 
+void ExpanseAudioProcessor::resetEnvelopeState() noexcept
+{
+    envDetector.reset();
+    envTriggerEdges.reset();
+    envCoefficientSettings.fill(-1000.0f);
+    envAmounts.fill(0);
+    envBlockLevel=0;
+    envWasActive=false;
+    envEffective.store(false,std::memory_order_relaxed);
+    envExternalSelected.store(load(envControls[7])>=0.5f,std::memory_order_relaxed);
+    envHistoryCounter=0;
+    envDetectedPeak=0;
+    for(auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+    envHistoryWrite.store(0,std::memory_order_release);
+}
+
 void ExpanseAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = juce::jmax(1.0, sampleRate);
@@ -1442,6 +1642,7 @@ void ExpanseAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
         juce::Decibels::decibelsToGain(load(raw.output)));
     resetSmoother(bypassValue, load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
     bankClocks = {};
+    midiPhrases.reset(); resetEnvelopeState();
     previousFrames = {};
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     sequencerGateEnvelopes.reset();
@@ -1449,6 +1650,7 @@ void ExpanseAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
 
 void ExpanseAudioProcessor::releaseResources()
 {
+    midiPhrases.reset(); bankClocks = {}; resetEnvelopeState();
     wetFreeze.reset();
     freezeDuration.reset();
     wetDucking.reset();
@@ -1472,6 +1674,10 @@ float ExpanseAudioProcessor::sanitiseSample(float sample, float limit) noexcept
 
 void ExpanseAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    lastProcessBlockMs.store(juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    lastCallbackWasBypassed.store(true, std::memory_order_relaxed);
+    midiPhrases.reset(); bankClocks = {}; resetEnvelopeState();
+    sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     captureMidiCC(midi);
     reverb.sleep();
     wetShape.reset();
@@ -1492,6 +1698,8 @@ void ExpanseAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffe
 void ExpanseAudioProcessor::processBlock(
     juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    lastProcessBlockMs.store(juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    lastCallbackWasBypassed.store(false, std::memory_order_relaxed);
     captureMidiCC(midi);
     juce::ScopedNoDenormals noDenormals;
     const int sampleCount = buffer.getNumSamples();
@@ -1503,12 +1711,47 @@ void ExpanseAudioProcessor::processBlock(
         return;
     for (std::size_t i = 0; i < expansefx::reverb::liveIrTargetIndices.size(); ++i)
         sequencerAnimatedNormalised[static_cast<std::size_t>(expansefx::sequencer::irLiveFirstTargetChoice - 1) + i].store(-1.0f, std::memory_order_relaxed);
+    if (pendingModulationReset.exchange(false, std::memory_order_acq_rel))
+    {
+        resetEnvelopeState();
+        bankClocks = {}; midiPhrases.reset(); previousFrames = {};
+        sequencerGateEnvelopes.reset();
+    }
     using namespace expansefx::sequencer;
+    envAmounts.fill(0.0f);
+    using dca::sequencerTrigger::Mode;
+    using dca::sequencerTrigger::isStep;
+    using dca::sequencerTrigger::isPlayed;
+    using dca::sequencerTrigger::usesEnvelope;
+    const bool midiInitiallyHeld = midiPhrases.held>0;
+    int midiRises=0, lastPhraseOffset=0, lastNoteOffset=-1, lastReleaseOffset=sampleCount;
+    for (const auto metadata : midi)
+    {
+        const auto message=metadata.getMessage();
+        const int offset=juce::jlimit(0,sampleCount-1,metadata.samplePosition);
+        if(message.isNoteOn())
+        {
+            lastNoteOffset=offset;
+            if(midiPhrases.noteOn(message.getChannel(),message.getNoteNumber()))
+            { ++midiRises; lastPhraseOffset=offset; lastReleaseOffset=sampleCount; }
+        }
+        else if(message.isNoteOff() || message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            const bool wasHeld=midiPhrases.held>0;
+            if(message.isNoteOff()) midiPhrases.noteOff(message.getChannel(),message.getNoteNumber());
+            else midiPhrases.allOff(message.getChannel());
+            if(wasHeld && midiPhrases.held==0) lastReleaseOffset=offset;
+        }
+    }
+    // Detector runs after current sequencer frames: consume the previous
+    // callback's complete envelope-edge summary to avoid a modulation cycle.
+    const int envRises=envTriggerEdges.rises;
+    const bool envelopeHigh=envTriggerEdges.high;
     const bool masterEnabled = load(masterSequencerEnabled) >= 0.5f;
     const int gateMode = juce::jlimit(
         0, 3, juce::roundToInt(load(raw.sequencerGateMode)));
     const bool gateEnabled = gateMode != 3;
-    struct GateClock { bool enabled = false, once = false, running = false; double phase = 0.0, increment = 0.0; int length = 32, first = 0, last = 31; Direction direction = Direction::loop; } gateClock;
+    struct GateClock { bool enabled=false, once=false, running=false, stepped=false; double phase=0.0, increment=0.0, stepBase=0.0; int length=32, first=0, last=31, from=0, until=0; Direction direction=Direction::loop; } gateClock;
     std::array<int, bankCount> displaySteps { -1, -1, -1 };
     // Snapshot all slot choices once per block, including disabled banks/targets.
     // Even if a host writes a structural choice directly, only one owner may modulate.
@@ -1523,6 +1766,7 @@ void ExpanseAudioProcessor::processBlock(
             if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
                 priorFrames[static_cast<size_t>(bank)][choice] = {};
     std::array<ModulationFrame, bankCount> frames {};
+    std::array<bool, targets.size()+1> hardTargets {};
     for (int bank = 0; bank < bankCount; ++bank)
     {
         const auto& bankRaw = bankPointers(bank);
@@ -1532,68 +1776,52 @@ void ExpanseAudioProcessor::processBlock(
         const bool clockEnabled = sequenceEnabled || (bank == 0 && gateEnabled);
         if (!clockEnabled)
         {
-            clock.heldNotes = 0; clock.onceRunning = false;
+            clock.suspend();
             continue;
         }
-        const bool hostSync = load(bankRaw.sequencerHostSync) >= 0.5f;
-        const auto direction = static_cast<expansefx::sequencer::Direction>(
-            juce::jlimit(0, 5, static_cast<int>(std::lround(
-                load(bankRaw.sequencerDirection)))));
-
+        const bool hostSync=load(bankRaw.sequencerHostSync)>=0.5f;
+        auto direction=static_cast<Direction>(juce::jlimit(0,5,juce::roundToInt(load(bankRaw.sequencerDirection))));
+        auto mode=static_cast<Mode>(juce::jlimit(0,4,juce::roundToInt(load(bankRaw.sequencerDirectionMode))));
+        if(direction==Direction::played)
+        {
+            // Legacy host automation can still address the reserved old index.
+            direction=Direction::loop;
+            if(mode==Mode::normal) mode=Mode::played;
+        }
+        const bool changed=clock.select(mode,static_cast<int>(direction));
+        const bool onceMode=direction==Direction::once;
+        const bool stepMode=isStep(mode);
+        const bool playedMode=isPlayed(mode);
+        const bool envMode=usesEnvelope(mode);
         juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
-        if (clockEnabled && hostSync
-            && direction != expansefx::sequencer::Direction::played)
-            if (auto* playhead = getPlayHead())
-                hostPosition = playhead->getPosition();
-        double bpm = 120.0;
-        if (hostPosition.hasValue())
-            if (const auto hostBpm = hostPosition->getBpm())
-                if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
-                    bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
-
-        const bool onceMode = direction == expansefx::sequencer::Direction::once;
-        int onceTriggerOffset = 0;
-        bool phraseTriggered = false;
-        if (! onceMode)
-            clock.onceRunning = false;
-        if (clockEnabled && onceMode)
-        {
-            for (const auto metadata : midi)
-                if (metadata.getMessage().isNoteOn())
-                {
-                    phraseTriggered = true;
-                    onceTriggerOffset = juce::jlimit(0, sampleCount - 1, metadata.samplePosition);
-                }
-            if (phraseTriggered)
-            {
-                clock.onceRunning = true;
-            }
-        }
-        if (clockEnabled && direction == expansefx::sequencer::Direction::played)
-        {
-            for (const auto metadata : midi)
-            {
-                const auto message = metadata.getMessage();
-                if (message.isNoteOn())
-                {
-                    if (clock.heldNotes == 0)
-                        phraseTriggered = true;
-                    ++clock.heldNotes;
-                }
-                else if (message.isNoteOff())
-                    clock.heldNotes = juce::jmax(0, clock.heldNotes - 1);
-                else if (message.isAllNotesOff() || message.isAllSoundOff())
-                    clock.heldNotes = 0;
-            }
-        }
-        else
-            clock.heldNotes = 0;
+        if(hostSync)
+            if(auto* playhead=getPlayHead()) hostPosition=playhead->getPosition();
+        double bpm=120.0;
+        if(hostPosition.hasValue())
+            if(const auto hostBpm=hostPosition->getBpm())
+                if(std::isfinite(*hostBpm) && *hostBpm>0.0) bpm=juce::jlimit(10.0,1000.0,*hostBpm);
+        const bool sourceHigh=envMode?envelopeHigh:midiPhrases.held>0;
+        const int rises=envMode?envRises:midiRises;
+        const int triggerOffset=envMode?0:lastPhraseOffset;
+        const bool phraseTriggered=playedMode && (rises>0 || (changed && sourceHigh));
+        const bool normalOnceTriggered=mode==Mode::normal && onceMode && lastNoteOffset>=0;
+        if(normalOnceTriggered || phraseTriggered) clock.onceRunning=true;
+        if(!onceMode) clock.onceRunning=false;
+        const auto previousTick=clock.stepTick;
+        const double previousElapsed=clock.stepElapsed;
+        if(stepMode) clock.advanceSteps(rises);
+        const bool playedDuring=sourceHigh || (!envMode && (midiInitiallyHeld || rises>0))
+            || (envMode && rises>0);
+        const bool clockRunning=stepMode ? clock.stepTick>=0
+            : playedMode ? playedDuring && (!onceMode || clock.onceRunning)
+            : !onceMode || clock.onceRunning;
+        clock.sourceHeld=sourceHigh;
 
         std::array<float, expansefx::sequencer::stepCount> steps {};
         const bool bipolar = sequenceEnabled && load(bankRaw.sequencerBipolar) >= 0.5f;
         const bool unipolarNegative = sequenceEnabled && ! bipolar
             && load(bankRaw.sequencerUnipolarNegative) >= 0.5f;
-        const bool sequenceModulating = sequenceEnabled && (! onceMode || clock.onceRunning);
+        const bool sequenceModulating = sequenceEnabled && clockRunning;
         const auto modulatedPrevious = [this, bank, sequenceModulating, &priorFrames](int target, const std::atomic<float>* parameter)
         {
             const float base = load(parameter);
@@ -1628,26 +1856,25 @@ void ExpanseAudioProcessor::processBlock(
         const double beatsPerStep = expansefx::sequencer::beatsForRate(rate);
         const double phaseIncrement = bpm / (
             60.0 * beatsPerStep * currentSampleRate);
-        if (phraseTriggered)
-            clock.freePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
-        double clockPhaseAtBlockStart = clock.freePhase;
-        double sequencePhase = clock.freePhase
-            + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
-        if (clockEnabled && hostSync
-            && direction != expansefx::sequencer::Direction::played && ! onceMode
-            && hostPosition.hasValue())
-            if (const auto ppq = hostPosition->getPpqPosition())
-                if (std::isfinite(*ppq))
-                {
-                    sequencePhase = *ppq / beatsPerStep;
-                    clockPhaseAtBlockStart = sequencePhase;
-                }
-        if (clockEnabled && (! onceMode || clock.onceRunning))
-            clock.freePhase += static_cast<double>(sampleCount) * phaseIncrement;
-        if (! onceMode && clock.freePhase > 1048576.0)
-            clock.freePhase = std::fmod(
-                clock.freePhase,
-                static_cast<double>(expansefx::sequencer::stepCount * 8));
+        if(normalOnceTriggered || phraseTriggered)
+            clock.freePhase=-static_cast<double>(normalOnceTriggered?lastNoteOffset:triggerOffset)*phaseIncrement;
+        double clockPhaseAtBlockStart=clock.freePhase;
+        double sequencePhase=clock.freePhase+0.5*static_cast<double>(sampleCount)*phaseIncrement;
+        int activeFrom=0, activeUntil=sampleCount;
+        if(playedMode)
+        {
+            if(phraseTriggered) activeFrom=triggerOffset;
+            if(!envMode && !sourceHigh) activeUntil=lastReleaseOffset;
+            if(activeUntil>activeFrom)
+                sequencePhase=clock.freePhase+0.5*static_cast<double>(activeFrom+activeUntil)*phaseIncrement;
+        }
+        if(mode==Mode::normal && hostSync && !onceMode && hostPosition.hasValue())
+            if(const auto ppq=hostPosition->getPpqPosition())
+                if(std::isfinite(*ppq)){sequencePhase=*ppq/beatsPerStep; clockPhaseAtBlockStart=sequencePhase;}
+        if(clockRunning && !stepMode)
+            clock.freePhase+=static_cast<double>(playedMode?activeUntil:sampleCount)*phaseIncrement;
+        if(!onceMode && clock.freePhase>1048576.0)
+            clock.freePhase=std::fmod(clock.freePhase,static_cast<double>(stepCount*8));
 
         const int firstStep = juce::jlimit(
             1, expansefx::sequencer::stepCount - 1,
@@ -1665,14 +1892,28 @@ void ExpanseAudioProcessor::processBlock(
             expansefx::sequencer::sequencerReleaseTargetChoice,
             bankRaw.sequencerRelease));
         const int onceLength = lastStep - firstStep + 1;
-        const bool onceBlockRunning = onceMode && clock.onceRunning;
-        const bool sequenceActive = sequenceEnabled && (! onceMode ||
-            (onceBlockRunning && expansefx::sequencer::oncePhaseActive(sequencePhase, onceLength)));
-        if (onceBlockRunning && clock.freePhase >= onceLength)
-            clock.onceRunning = false;
-        float canonical = onceMode ? 0.5f : 1.0f;
-        if (sequenceActive)
-            canonical = expansefx::sequencer::evaluate(steps, sequencePhase, firstStep, lastStep, direction, attack, release);
+        double stepBase=0.0;
+        if(stepMode && clock.stepTick>=0)
+        {
+            const int cycle=direction==Direction::bounce?2*(onceLength-1):direction==Direction::random?8*onceLength:onceLength;
+            clock.constrainStep(onceLength,cycle,onceMode);
+            const bool finishedOnce=onceMode && previousTick>=onceLength-1;
+            if(finishedOnce) clock.stepElapsed=previousElapsed;
+            stepBase=static_cast<double>(clock.stepTick);
+            sequencePhase=stepBase;
+            if(rises>0 && !finishedOnce) activeFrom=triggerOffset;
+            clockPhaseAtBlockStart=stepBase+clock.stepElapsed-static_cast<double>(activeFrom)*phaseIncrement;
+            clock.stepElapsed=(std::min)(0.999999,clock.stepElapsed+static_cast<double>(sampleCount-activeFrom)*phaseIncrement);
+        }
+        const bool onceBlockRunning=onceMode && clock.onceRunning;
+        const bool inRange=!onceMode || stepMode || (onceBlockRunning && oncePhaseActive(sequencePhase,onceLength));
+        const bool sequenceActive=sequenceEnabled && clockRunning && inRange && activeUntil>activeFrom;
+        if(onceBlockRunning && !stepMode && clock.freePhase>=onceLength) clock.onceRunning=false;
+        if(playedMode && !sourceHigh) clock.onceRunning=false;
+        float canonical=onceMode?0.5f:1.0f;
+        if(sequenceActive)
+            canonical=expansefx::sequencer::evaluate(steps,sequencePhase,firstStep,lastStep,direction,
+                stepMode?0.0f:attack,stepMode?0.0f:release);
         auto& frame = frames[static_cast<size_t>(bank)];
         if (sequenceActive)
             for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
@@ -1686,19 +1927,19 @@ void ExpanseAudioProcessor::processBlock(
                 float value = canonical;
                 const float phase = load(bankRaw.sequencerTargetPhase[slot]);
                 if (phase > 0.0f && phase < 1.0f)
-                    value = expansefx::sequencer::evaluate(steps, expansefx::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, attack, release);
+                    value = expansefx::sequencer::evaluate(steps, expansefx::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, stepMode?0.0f:attack, stepMode?0.0f:release);
                 destination = { value, load(bankRaw.sequencerTargetDepth[slot]), true, bipolar, unipolarNegative };
+                hardTargets[static_cast<size_t>(choice)] = hardStepModulation(destination, stepMode, attack, release);
             }
         // Display every bank at the final sample, like Gate, independently of
         // the block-rate modulation evaluation. Each bank retains its own clock.
-        const double displayPhase = clockPhaseAtBlockStart
-            + static_cast<double>(sampleCount - 1) * phaseIncrement;
-        displaySteps[static_cast<size_t>(bank)] = sequenceEnabled && (! onceMode || (onceBlockRunning
-            && expansefx::sequencer::oncePhaseActive(displayPhase, onceLength)))
-            ? firstStep + expansefx::sequencer::positionForPhase(displayPhase, onceLength, direction).current
-            : -1;
-        if (bank == 0)
-            gateClock = { gateEnabled, onceMode, onceBlockRunning, clockPhaseAtBlockStart, phaseIncrement, onceLength, firstStep, lastStep, direction };
+        const double displayPhase=stepMode?stepBase:clockPhaseAtBlockStart+static_cast<double>(sampleCount-1)*phaseIncrement;
+        const bool displayActive=sequenceEnabled && clockRunning && (!playedMode || sourceHigh)
+            && (!onceMode || stepMode || oncePhaseActive(displayPhase,onceLength));
+        displaySteps[static_cast<size_t>(bank)]=displayActive?firstStep+expansefx::sequencer::positionForPhase(displayPhase,onceLength,direction).current:-1;
+        if(bank==0)
+            gateClock={gateEnabled,onceMode&&!stepMode,clockRunning,stepMode,clockPhaseAtBlockStart,phaseIncrement,stepBase,
+                onceLength,firstStep,lastStep,activeFrom,activeUntil,direction};
     }
     previousFrames = frames;
     for (size_t target = 1; target <= sequencerAnimatedNormalised.size(); ++target)
@@ -1709,12 +1950,84 @@ void ExpanseAudioProcessor::processBlock(
     }
     const auto sequenced = [this, &frames](int target, const std::atomic<float>* parameter)
     { return applySequencerFrames(target, load(parameter), frames); };
-    mixValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(expansefx::sequencer::mixTargetChoice,
-            raw.mix) * 0.01f));
-    outputGainValue.setTargetValue(juce::Decibels::decibelsToGain(
-        sequenced(expansefx::sequencer::outputTargetChoice, raw.output)));
-    bypassValue.setTargetValue(sequenced(expansefx::sequencer::bypassTargetChoice, raw.bypass) >= 0.5f ? 1.0f : 0.0f);
+    // Evaluate envelope controls AFTER the sequencer, then scan only the
+    // chosen input bus before writing any output. Never feed ENV back to
+    // sequencer or ENV controls. Effect destinations combine in that order.
+    envAmounts.fill(0.0f);
+    envTriggerEdges.beginBlock();
+    const bool envOn=sequenced(envEnabledTargetChoice,envControls[6])>=0.5f;
+    const bool external=sequenced(envExternalTargetChoice,envControls[7])>=0.5f;
+    const bool sideAvailable=getBusCount(true)>1 && getChannelCountOfBus(true,1)>0;
+    envExternalAvailable.store(sideAvailable,std::memory_order_relaxed);
+    envExternalSelected.store(external,std::memory_order_relaxed);
+    const bool envActive=envOn && (!external || sideAvailable);
+    envEffective.store(envActive,std::memory_order_relaxed);
+    const float sens=sequenced(envSensitivityTargetChoice,envControls[0]);
+    const float att=sequenced(envAttackTargetChoice,envControls[1]);
+    const float rel=sequenced(envReleaseTargetChoice,envControls[2]);
+    const float hp=sequenced(envHPTargetChoice,envControls[3]);
+    const float lp=sequenced(envLPTargetChoice,envControls[4]);
+    const float depth=sequenced(envDepthTargetChoice,envControls[5])*0.01f;
+    if (envActive)
+    {
+        if (!envWasActive || external!=envLastExternal) { envDetector.reset(); envTriggerEdges.reset(); envDetectedPeak=0; envHistoryCounter=0; }
+        if (sens != envCoefficientSettings[0]) envGain = juce::Decibels::decibelsToGain(sens);
+        if (att != envCoefficientSettings[1]) envAttackCoefficient = expansefx::envelope::timeCoefficient(att,currentSampleRate);
+        if (rel != envCoefficientSettings[2]) envReleaseCoefficient = expansefx::envelope::timeCoefficient(rel,currentSampleRate);
+        if (hp != envCoefficientSettings[3]) envHPCoefficient = envelopeOnePoleCoefficient(hp,currentSampleRate);
+        if (lp != envCoefficientSettings[4]) envLPCoefficient = envelopeOnePoleCoefficient(lp,currentSampleRate);
+        envCoefficientSettings = { sens, att, rel, hp, lp };
+        const bool highPass = hp > 20, lowPass = lp < 20000;
+        const auto input=getBusBuffer(buffer,true,external?1:0);
+        const auto* inL=input.getReadPointer(0);
+        const auto* inR=input.getNumChannels()>1?input.getReadPointer(1):inL;
+        const unsigned graphPeriod=static_cast<unsigned>(juce::jmax(1.0,currentSampleRate/100.0));
+        for(int sample=0;sample<sampleCount;++sample)
+        {
+            float detected=0;
+            envBlockLevel=envDetector.step(inL[sample], inR[sample], envHPCoefficient, envLPCoefficient,
+                highPass, lowPass, envGain, envAttackCoefficient, envReleaseCoefficient, detected);
+            envTriggerEdges.observe(envBlockLevel);
+            envDetectedPeak=juce::jmax(envDetectedPeak,detected);
+            if (++envHistoryCounter>=graphPeriod)
+            {
+                envHistoryCounter=0;
+                const auto write=envHistoryWrite.load(std::memory_order_relaxed);
+                envHistory[write % envHistory.size()].store(expansefx::envelope::pack(envDetectedPeak,envBlockLevel),std::memory_order_relaxed);
+                envHistoryWrite.store((write+1)%static_cast<unsigned>(envHistory.size()),std::memory_order_release);
+                envDetectedPeak=0;
+            }
+        }
+        std::array<bool,expansefx::sequencer::targets.size()+1> envOwned {};
+        for (size_t slot=0;slot<envChoices.size();++slot)
+        {
+            const int choice=juce::roundToInt(load(envChoices[slot]));
+            if (!isEnvelopeDestination(choice) || load(envEnabledSlots[slot])<0.5f) continue;
+            const auto key=static_cast<size_t>(canonicalTargetChoice(choice));
+            if (!envOwned[key]) { envOwned[key]=true; envAmounts[key]=depth*(2.0f*load(envDepths[slot])-1.0f); }
+        }
+    }
+    else
+    {
+        envBlockLevel=0;
+        envTriggerEdges.reset();
+        if (envWasActive)
+        {
+            envDetector.reset();
+            for (auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+        }
+    }
+    envWasActive=envActive;
+    envLastExternal=external;
+
+    const auto hard = [&hardTargets](int choice) noexcept
+    { return hardTargets[static_cast<size_t>(canonicalTargetChoice(choice))]; };
+    setModulatedTarget(mixValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(mixTargetChoice, raw.mix) * 0.01f), hard(mixTargetChoice));
+    setModulatedTarget(outputGainValue, juce::Decibels::decibelsToGain(
+        sequenced(outputTargetChoice, raw.output)), hard(outputTargetChoice));
+    setModulatedTarget(bypassValue, sequenced(bypassTargetChoice, raw.bypass) >= 0.5f ? 1.0f : 0.0f,
+        hard(bypassTargetChoice));
 
     const bool freezeSync = load(raw.wetFreezeSync) >= 0.5f;
     double hostTempo = 120.0, freezeBeatsPerBar = 4.0;
@@ -1744,10 +2057,10 @@ void ExpanseAudioProcessor::processBlock(
         raw.sequencerGateLongLength));
     const bool gateProcessing = gateEnabled || !sequencerGateEnvelopes.open();
     const double gateAttack = gateProcessing ? expansefx::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(expansefx::sequencer::sequencerGateAttackTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(expansefx::sequencer::sequencerGateAttackTargetChoice,
             raw.sequencerGateAttack)), currentSampleRate) : 0.0f;
     const double gateRelease = gateProcessing ? expansefx::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(expansefx::sequencer::sequencerGateReleaseTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(expansefx::sequencer::sequencerGateReleaseTargetChoice,
             raw.sequencerGateRelease)), currentSampleRate) : 0.0f;
     int gateActiveStep = -1;
 
@@ -1867,18 +2180,18 @@ void ExpanseAudioProcessor::processBlock(
     {
         float gateTarget = 1.0f;
         gateActiveStep = -1;
-        if (gateEnabled && gateClock.enabled && (! gateClock.once || (gateClock.running
-            && expansefx::sequencer::oncePhaseActive(gateClock.phase
-                + static_cast<double>(sample) * gateClock.increment, gateClock.length))))
-        {
-            const auto position = expansefx::sequencer::positionForPhase(
-                gateClock.phase + static_cast<double>(sample) * gateClock.increment,
-                gateClock.length, gateClock.direction);
-            gateActiveStep = gateClock.first + position.current;
-            gateTarget = expansefx::sequencer::gateStepTarget(
-                gateSteps[static_cast<size_t>(gateActiveStep)],
-                position.fraction, shortLength, longLength);
-        }
+            const double rawPhase=gateClock.phase+static_cast<double>(sample)*gateClock.increment;
+            const double gatePhase=gateClock.stepped?juce::jlimit(gateClock.stepBase,gateClock.stepBase+0.999999,rawPhase):rawPhase;
+            if(gateClock.enabled && gateClock.running && sample>=gateClock.from && sample<gateClock.until
+                && (!gateClock.once || expansefx::sequencer::oncePhaseActive(gatePhase,gateClock.length)))
+            {
+                const auto position=expansefx::sequencer::positionForPhase(gatePhase,
+                    gateClock.last-gateClock.first+1,gateClock.direction);
+                gateActiveStep = gateClock.first + position.current;
+                gateTarget = expansefx::sequencer::gateStepTarget(
+                    gateSteps[static_cast<size_t>(gateActiveStep)],
+                    position.fraction, shortLength, longLength);
+            }
         return gateProcessing
             ? sequencerGateEnvelopes.advance(gateMode, gateTarget, gateAttack, gateRelease)
             : std::array<float, 3> { 1.0f, 1.0f, 1.0f };
@@ -2057,6 +2370,8 @@ void ExpanseAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
     const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    if (const int lowerPanel = getEditorLowerPanelState(); lowerPanel >= 0)
+        state.setProperty("editorLowerPanelState", lowerPanel, nullptr);
     state.setProperty("instanceZoom", getInstanceZoom(), nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
@@ -2069,10 +2384,18 @@ void ExpanseAudioProcessor::setStateInformation(const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName("ExpanseParameters"))
         return;
     auto state = juce::ValueTree::fromXml(*xml);
+    // Read optional UI metadata before completing the parameter schema.
+    double lowerPanel = -1.0;
+    const bool validLowerPanel = state.hasProperty("editorLowerPanelState")
+        && dca::presetState::number(state.getProperty("editorLowerPanelState"), lowerPanel)
+        && lowerPanel >= 0.0 && lowerPanel < 4 * expansefx::sequencer::bankCount
+        && std::floor(lowerPanel) == lowerPanel;
+    state.removeProperty("editorLowerPanelState", nullptr);
     if (completeCompatibleState(state, true).failed()) return;
     if (!validateSequencerTargetState(state)) return;
     const juce::ScopedLock lock(midiStateLock);
     restoreMidiMappingsFromState(state);
+    if (validLowerPanel) setEditorLowerPanelState(static_cast<int>(lowerPanel));
     setInstanceZoom(static_cast<int>(state.getProperty("instanceZoom", getInstanceZoom())));
     state.removeProperty("instanceZoom", nullptr);
     setSavedParameterState(state);
@@ -2085,6 +2408,7 @@ void ExpanseAudioProcessor::setStateInformation(const void* data, int size)
     freezeGeneration.fetch_add(1, std::memory_order_acq_rel);
     freezeExpiredGeneration.store(0, std::memory_order_release);
     freezeResetRequested.store(true, std::memory_order_release);
+    pendingModulationReset.store(true, std::memory_order_release);
     requestImpulseFromState();
 }
 

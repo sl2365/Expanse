@@ -100,6 +100,7 @@ private:
         bool dragHandleOnly = false;
         bool dragHandleRight = false;
         bool headingRightAligned = false;
+        bool fixedCaptionWidth = false;
         void setTargetAppearance(bool assigned, juce::Colour accent);
         void refreshThemeColour();
         void paint(juce::Graphics&) override;
@@ -117,6 +118,7 @@ private:
         std::unique_ptr<SliderAttachment> attachment;
         juce::String help;
         juce::String parameterId;
+        int targetChoice = 0;
     };
 
     class SequencerPanel;
@@ -440,6 +442,8 @@ private:
     void refreshPresetList();
     void updatePresetNavigationDisplay();
     void setSequencerOpen(bool);
+    void storeLowerPanelState();
+    void restoreLowerPanelView();
     void showZoomMenu();
     void setZoomPercent(int);
     void updateZoomLimits();
@@ -488,6 +492,8 @@ private:
     bool presetBrowserOpen = false;
     bool favouritesViewSelected = false;
     bool sequencerOpen = false;
+    bool envelopeViewSelected = false;
+    int selectedSequencerBank = 0;
     bool previousPresetKeyDown = false;
     bool nextPresetKeyDown = false;
     int selectedPresetBrowserColumn = 0;

@@ -25,7 +25,7 @@
 - Hybrid mode combining algorithmic and convolution reverb, with adjustable wet balance and separate feedback controls for each engine.
 - Wet-signal envelope shaping, Freeze, ducking, modulation and tone controls.
 - Measured decay and original/edited IR waveform displays.
-- Three independent 32-step sequencers with 16 target slots each, a shared independent Gate and per-instance MIDI Learn.
+- Three independent 32-step sequencers with 16 target slots each, a shared independent Gate, an independent Envelope follower and per-instance MIDI Learn.
 - Portable preset, sequence, IR and theme management, a separate bank of 54 factory presets, customisable colours and GUI zoom from 75% to 300%.
 
 Credits: Many thanks to Artvera for the logo and background graphics.
@@ -341,13 +341,13 @@ MIX at -100% gives the dry path (with OUT and applicable output gate); 100% give
 The complete sequencer supports:
 
 - Three simultaneous 32-step banks, each with 16 drag-and-drop targets and separate timing, waveform, Depth and Phase. SEQ 1 and the master are on at Init; SEQ 2/3 are off. Each bank starts with Sine.
-- Host Sync or MIDI triggering; Bounce, Loop, Once, Played, Random and Reverse directions.
+- Separate Direction (Bounce, Forward, Once, Random, Reverse) and Direction Mode (Env Played, Env Step, Normal, Played, Step) per bank. Normal is the default; Host Sync determines tempo.
 - Unipolar +, Bipolar and Unipolar - movement; Start/End, linked range, Attack, Release, Depth and Offset.
 - Generated waveforms, saved user sequences, global theme colours and animated controls. Scroll WAVEFORM or USER to step through adjacent shapes or saved sequences. All dropdowns use the shared stepped wheel handler. The current choice remains selected; choose another item before reapplying the previous choice.
-- One shared Gate row with Off, Short, Long and Rest step states, SHORT/LONG lengths, GT ATT/GT REL, nudging and randomisation. Gate runs with every SEQ bank and the master off; SEQ 1 supplies its clock.
+- One shared Gate row with Off, Short, Long and Rest step states, SHORT/LONG lengths, GT ATT/GT REL (0–100 ms, 0.1 ms increments, 2 ms default), nudging and randomisation. Gate runs with every SEQ bank and the master off; SEQ 1 supplies its clock.
 - Gate routing: Input, Effect, Output or Off, selected using the four orange radio buttons.
 
-Drag an eligible parameter label to a target slot to assign it. A parameter can belong to only one slot among all three banks; Move transfers an existing assignment and Keep leaves it in place. Target Depth and Phase dials set amount and phase (0–360°) independently. Global CHORUS, RATE, DEPTH, DRIVE, BITS and LO-FI can be assigned to sequencer targets and are modulated in all engine modes. Assignments remain saved. Sequencer values do not write to IR parameters or trigger kernel preparation. The remaining IR editing controls (including WIDTH, filters, EQ, PITCH, STRETCH, LENGTH and BLEND) are not sequencer targets. User sequences use the `.expanseseq` extension; presets use `.expansepreset`.
+Drag an eligible parameter label or supported switch to a target slot to assign it. Freeze, Power (internal Bypass), Shape Mode and Ducking Source support symmetrical switch/choice modulation in all three polarity modes. At 100% target depth, a shaped value of ±50% or more turns a switch on, and the Power LED follows that same rule (the underlying Bypass value remains inverted). ANIM shows the effective states without changing their stored values. A parameter can belong to only one slot among all three banks; Move transfers an existing assignment and Keep leaves it in place. Target Depth and Phase dials set amount and phase (0–360°) independently. Global CHORUS, RATE, DEPTH, DRIVE, BITS and LO-FI can be assigned to sequencer targets and are modulated in all engine modes. Assignments remain saved. Sequencer values do not write to IR parameters or trigger kernel preparation. The remaining IR editing controls (including WIDTH, filters, EQ, PITCH, STRETCH, LENGTH and BLEND) are not sequencer targets. User sequences use the `.expanseseq` extension; presets use `.expansepreset`.
 
 #### Sequencer controls
 
@@ -357,11 +357,23 @@ Scroll over a sequence step to adjust its value: scroll up moves the visible bar
 
 Negative DEPTH contracts every step toward neutral; positive DEPTH moves every step linearly toward full scale, including steps at zero. At 100% DEPTH with OFFSET at 0%, both unipolar modes reach full magnitude; bipolar steps retain their original sign (an exactly neutral step moves positive). Return DEPTH to 0% to recover the original shape; stored steps are never rewritten.
 
-The small green LED to the left of SEQ controls master power independently of opening the panel. Each bank selector has its own 8 px green power LED; HOST SYNC is orange. ONCE starts at a MIDI note-on and plays the selected range once, then restores the unmodulated values and releases Gate. Parameter modulation is evaluated per audio block; Gate uses sample-level timing. Route MIDI note events to the effect in your host.
+The small green LED to the left of SEQ controls master power independently of opening the panel. Each bank selector has its own 8 px green power LED; HOST SYNC is orange. In Normal mode, ONCE starts at a MIDI note-on and plays the selected range once, then restores the unmodulated values and releases Gate. Played runs from the start while a phrase is held; Step advances once per new MIDI phrase/chord and holds the selected step. Env Played and Env Step use the independent Envelope follower instead of MIDI. Envelope triggers rise at 50% and rearm at 45%. Step + Once holds the last step. Parameter modulation is evaluated per audio block; Gate uses sample-level timing. Route MIDI note events to the effect in your host.
 
-With HOST SYNC enabled, ONCE follows host tempo rather than transport position. MIX is displayed as -100% dry, 0% balanced and 100% wet.
+With HOST SYNC enabled, ONCE and trigger modes follow host tempo rather than transport position. Zero SQ ATT and SQ REL, or Step/Env Step, bypass the generic destination ramp for active targets with nonzero target depth. Gate ATT/REL at zero bypass both smoothing stages on the corresponding edge, including reversals. Hard edges can intentionally produce clicks. Reverb, Freeze and convolution engine-specific transitions remain intact. MIX is displayed as -100% dry, 0% balanced and 100% wet.
 
 Bipolar knob readouts show a minus sign only for negative values (for example -25%, 0%, 25%); positive values have no plus prefix.
+
+### Envelope follower
+
+Click ENV in the expanded SEQ panel to show the independent Envelope follower and its live input/envelope history. Its separate green power LED enables detection; INT selects the main dry input, EXT selects the optional host sidechain input. This source is independent of the Ducking Source selection. If EXT is selected but no sidechain is available, the follower is inactive.
+
+- SENS: input sensitivity (-24 to 24 dB).
+- ATT and REL: detector attack (1–500 ms) and release (1–2000 ms).
+- HP and LP: detector-only filters (20 Hz–20 kHz).
+- DEPTH: bipolar global modulation amount (-100% to 100%).
+- 16 independent drag-and-drop effect targets, with bipolar depth and individual enable controls. The three sequencers can also target the six ENV knobs, ENV Power and ENV Source. ENV cannot feed back into itself, the sequencers or Gate.
+
+The graph displays the last 1.28 seconds. Envelope and sequencer modulation combine in that order of evaluation: sequencer frames first, then the envelope's effect modulation. Env Played and Env Step consume the preceding audio callback's envelope edges to avoid feedback. SEQ/Gate continue running when ENV is selected; every bank and ENV retain independent power. The selected lower-panel view, bank and open state are recalled with the DAW instance, not effect presets.
 
 ### MIDI Learn
 
@@ -418,7 +430,7 @@ Knob captions use compact abbreviations where necessary. The information strip s
 #### Shared interface controls
 
 - GUI Zoom: choose a percentage or resize the window. Only **Set as Default** changes the global `Settings/ZoomDefault.txt` preference. Host state restores each instance’s zoom independently of effect presets.
-- Sequencer 1/2/3 colours are global Theme Editor roles; they are independent of sound presets. Gate cells use the Sequencer 1 colour.
+- Sequencer 1/2/3 colours are global Theme Editor roles; they are independent of sound presets. Gate cells use the Sequencer 1 colour. Envelope detector input and follower/target trace have independent theme roles.
 - MIDI Learn: WAVEFORM and USER can be assigned just like other dropdowns. CC values select items across the available list; USER uses the current file list and safely ignores an empty list. Sequence actions run on the message thread even with the editor closed.
 
 
@@ -431,7 +443,7 @@ If the portable Settings folder cannot be created or is not writable, component 
 
 ## Build
 
-The released VST3 does not require a build. This source package is v1.85.8. To compile from source, use the following setup.
+The released VST3 does not require a build. This source package is v1.86.0. To compile from source, use the following setup.
 
 Place the project at `_Projects\Expanse` beside `_Projects\_Tools`. Keep the final artwork in `Resources\logo.png` (280 × 43 recommended) and `Resources\background.png` (preferred, 910 × 470 recommended; `background.jpg` remains a fallback) in the project folder. The background is optional; missing or invalid artwork falls back to the surround gradient at the artwork end of THEME. Rebuild after replacing either artwork file. Source-update archives exclude Resources to preserve local artwork.
 

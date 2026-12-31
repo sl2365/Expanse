@@ -1,3 +1,11 @@
+## v1.86.0 — Template v0.1.91 Envelope follower, direction modes and hard steps (2026-12-31)
+
+- Port the exact shared ENV panel, detector, independent target slots, trigger helpers, direction/mode control and clock logic from Template v0.1.91. Reuse the existing detector-only sidechain bus independently of Ducking; retain Expanse's engine/IR DSP.
+- Append eight ENV controls to target choices 73–80. Add independent ENV modulation of implemented effect destinations, retaining the existing 1–72 IDs and host/preset schema completion. Migrate legacy Played direction to Forward + Played; default Normal for missing modes. Save schema 54 and per-instance lower-panel state. Preserve global themes, MIDI mappings and named presets.
+- Interpret internal Bypass as Power during sequencer modulation only. Keep Freeze, Shape and Duck Source drag/animation; add ENV power/source drag/animation. Preserve mirrored switch thresholds and bipolar centre detents; use exact shared smooth knob travel and prevent clipped LED halos.
+- At zero SQ ATT/REL, or in Step/Env Step with active nonzero target depth, set generic Mix, Output and Bypass ramps directly. Extend Gate times to 0–100 ms and apply exact zero-time pulse edges. Retain product-specific reverb, convolution, Freeze and other intrinsic transitions.
+- Standalone regression checks: 786,796 hard-step/Gate cases, 1,260 Power/Bypass cases, plus MIDI phrase, envelope trigger, clock and detector checks passed using the shared math headers. Windows JUCE build, GUI, DAW and live audio verification remain pending.
+
 ## v1.85.8 — Build warning fix (2026-12-30)
 
 - Rename local property-set references in the editor to avoid MSVC C4458 shadowing juce::Component::properties. No behavior changes.
